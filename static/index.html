@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpsLedger</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="dot"></span>
+    <h1>OpsLedger</h1>
+    <span class="sub">refund support agent</span>
+  </div>
+  <div class="bar-right">
+    <label class="toggle" title="When on, ORD-9001 fails twice before working and ORD-9002 never answers.">
+      <input type="checkbox" id="chaos" checked>
+      <span>Chaos</span>
+    </label>
+    <button id="reset" class="ghost">Reset demo</button>
+  </div>
+</header>
+
+<main>
+  <section class="panel chat-panel">
+    <div class="panel-head">
+      <h2>Conversation</h2>
+      <span id="thread" class="muted mono"></span>
+    </div>
+
+    <div id="log" class="log" aria-live="polite"></div>
+
+    <div class="presets" id="presets"></div>
+
+    <form id="composer" class="composer" autocomplete="off">
+      <input id="message" placeholder="Ask about the policy, or request a refund…" required>
+      <button type="submit" id="send">Send</button>
+    </form>
+  </section>
+
+  <section class="panel data-panel">
+    <div class="panel-head">
+      <h2>Ledger</h2>
+      <div class="tabs" id="tabs">
+        <button class="tab active" data-tab="orders">Orders</button>
+        <button class="tab" data-tab="pending_actions">Pending</button>
+        <button class="tab" data-tab="refunds">Refunds</button>
+        <button class="tab" data-tab="escalations">Escalations</button>
+      </div>
+    </div>
+
+    <div id="metrics" class="metrics"></div>
+    <div id="table" class="table-wrap"></div>
+  </section>
+</main>
+
+<dialog id="approval">
+  <form method="dialog" class="approval">
+    <h3>Approve this refund?</h3>
+    <p class="muted">Nothing has been refunded yet. This is the only step that moves money.</p>
+    <div id="approval-body"></div>
+    <menu>
+      <button value="reject" class="ghost">Reject</button>
+      <button value="approve" class="primary">Approve refund</button>
+    </menu>
+  </form>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

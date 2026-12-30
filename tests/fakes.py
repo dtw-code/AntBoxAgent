@@ -102,7 +102,8 @@ class FakeBackend:
         ]
 
     def list_refunds(self) -> list[dict[str, Any]]:
-        return [{"order_id": k, "amount": str(v)} for k, v in self.refunds.items()]
+        return [{"order_id": k, "amount": str(v), "created_at": "2026-12-30T12:00:00"}
+                for k, v in self.refunds.items()]
 
     def list_pending_actions(self) -> list[dict[str, Any]]:
         return [
