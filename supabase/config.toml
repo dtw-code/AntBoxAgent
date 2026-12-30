@@ -1,0 +1,5 @@
+project_id = "opsledger"
+
+[functions.embed]
+# The handler validates the backend project key, including opaque sb_secret keys.
+verify_jwt = false
