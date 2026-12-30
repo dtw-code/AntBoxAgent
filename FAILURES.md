@@ -57,6 +57,10 @@ Deterministic, and it keeps the decision out of the model's hands.
 `app/graph.py:understand_node`. Two regression tests, including one that
 confirms the override does *not* fire when no question is outstanding.
 
+**Confirmed against the real model:** on the first live run, OpenRouter's
+model classified "it is ORD-9209" as `other`, exactly as the stub had. The
+bug was in the input the graph supplied, not in either model's judgement.
+
 **Lesson:** the evals earned their place here. Fourteen of fifteen passed
 first time; the fifteenth found a bug that 94 unit tests had missed, because
 unit tests were written against the pieces and the eval was written against
@@ -81,3 +85,66 @@ error instead of an explanation.
 **Lesson:** the three layers of double-refund protection were all real, and
 all invisible to the person using it. Being safe and looking safe are
 different jobs.
+
+---
+
+## 4. The refund breakdown shown to a human did not add up
+
+**Found:** Wed 30 Dec, first live run through the real database.
+
+**What was wrong:** the proposal read
+
+```
+Item: INR 1079.10
+Restocking fee: -INR 119.90 (10%)
+Total: INR 1079.10
+```
+
+The item line was printing `item_refund`, which is already net of the fee, so
+the fee appeared to be subtracted and then not subtracted. The *total* was
+correct and the amount written to `pending_actions` was correct, so no refund
+was ever for the wrong sum. What was wrong was the explanation — on the one
+screen whose entire purpose is for a person to check the arithmetic before
+approving it.
+
+**Why it survived:** the tests asserted the total, and asserted that the fee
+line appeared. None asserted that the lines were consistent *with each other*.
+The same fault was in the approval dialog, and I had looked straight at it in
+a browser screenshot without noticing.
+
+**Fix:** `Eligibility` now carries `item_amount`, the gross, alongside
+`item_refund`, the net. Both the reply and the dialog show the gross.
+`app/rules.py`, `app/graph.py`, `static/app.js`. Two new tests assert that
+item − fee + shipping equals the total on every refund path, and that the
+numbers in the reply text subtract correctly.
+
+**Lesson:** a correct number and a believable explanation are separate
+properties, and only one of them was being tested.
+
+---
+
+## 5. A policy question took 46 seconds
+
+**Found:** Wed 30 Dec, measuring the first live run. p95 was 26.7s, and the
+worst single call was 46s.
+
+**What was wrong:** nothing was broken. The configured model
+(`nvidia/nemotron-3.5-super-vl:free`) is a reasoning model and was spending
+~1,700 output tokens thinking before producing a four-line answer. Timing the
+stages showed where it went: `understand` 2.3s, embed 0.6s, search 0.4s,
+answer **46s**.
+
+**Fix:** `reasoning: {"enabled": false}` on the OpenRouter request. Both of
+this agent's model tasks are narrow — classify an intent, word an answer from
+sections it was handed — and every decision that matters is made in code, so
+the reasoning bought nothing. Measured after: `understand` 0.8s, answer 1.8s,
+a policy question end to end 3.5s against 26.7s before. The answer and its
+citations were unchanged.
+
+**What did not work:** capping `max_tokens` at 600. The cap landed in the
+middle of the reasoning, so the JSON never arrived and the reply was invalid.
+It is the wrong lever: it truncates the output rather than preventing it.
+
+**Lesson:** the slow part was not the part I would have guessed, and one
+measurement replaced a day of guessing. Free models are free in money, not in
+time.

@@ -189,3 +189,21 @@ def test_every_refund_total_is_its_parts() -> None:
             assert out.item_refund == money(
                 Decimal(kwargs["amount"]) - out.restocking_fee
             )
+
+
+def test_the_breakdown_shown_to_a_human_adds_up() -> None:
+    """item - fee + shipping must equal the total, for every refund path."""
+    cases = [
+        {"days": 18, "amount": "1199"},                              # fee applies
+        {"days": 40, "account": "A-PLUS", "amount": "1000"},         # 15% fee
+        {"days": 14, "amount": "649.95"},                            # no fee
+        {"days": 8, "amount": "1950", "defect_verified": True},      # shipping back
+        {"days": None, "status": "shipped", "amount": "1799"},       # cancellation
+        {"days": 23, "account": "A-EU", "amount": "1450"},           # EU exemption
+        {"days": 55, "account": "A-ENT", "amount": "990"},           # enterprise
+    ]
+    for kwargs in cases:
+        out = decide(**kwargs)
+        assert out.outcome == "refund", kwargs
+        assert out.item_amount == money(Decimal(kwargs["amount"])), kwargs
+        assert out.item_amount - out.restocking_fee + out.shipping_refund == out.amount, kwargs

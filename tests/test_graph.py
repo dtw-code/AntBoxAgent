@@ -237,3 +237,18 @@ def test_the_override_only_applies_right_after_we_asked() -> None:
     assert state["intent"] == "other"
     assert state.get("pending_action_id") is None
     assert backend.escalations
+
+
+def test_the_proposal_text_is_arithmetically_consistent() -> None:
+    """The lines a human reads must subtract correctly, not just look plausible."""
+    import re
+
+    order = snapshot(order_id="ORD-9102", days=18, amount="1199")
+    app, _, _ = make({"ORD-9102": order}, replies=[understood("refund_request")])
+    reply = run_turn(app, "arith", "refund ORD-9102")["reply"]
+
+    item = Decimal(re.search(r"Item: INR ([\d.]+)", reply).group(1))
+    fee = Decimal(re.search(r"Restocking fee: -INR ([\d.]+)", reply).group(1))
+    total = Decimal(re.search(r"Total: INR ([\d.]+)", reply).group(1))
+    assert item == Decimal("1199.00")
+    assert item - fee == total

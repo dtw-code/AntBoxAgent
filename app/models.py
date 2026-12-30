@@ -63,7 +63,10 @@ class Eligibility:
     outcome: Outcome
     reason: str
     amount: Decimal = Decimal("0.00")
+    item_amount: Decimal = Decimal("0.00")
+    """What the item cost, before any fee. The fee is subtracted from this."""
     item_refund: Decimal = Decimal("0.00")
+    """What is actually returned for the item: item_amount less the fee."""
     restocking_fee: Decimal = Decimal("0.00")
     restocking_rate: Decimal = Decimal("0")
     shipping_refund: Decimal = Decimal("0.00")
@@ -80,6 +83,7 @@ class Eligibility:
         return {
             "outcome": self.outcome,
             "reason": self.reason,
+            "item_amount": str(self.item_amount),
             "item_refund": str(self.item_refund),
             "restocking_rate": str(self.restocking_rate),
             "restocking_fee": str(self.restocking_fee),

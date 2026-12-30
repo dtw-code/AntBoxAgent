@@ -52,6 +52,15 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 LLM_TIMEOUT_SECONDS = 45.0
 LLM_RETRIES = 1  # one retry on invalid JSON, then escalate
 
+# The configured model reasons at length by default: ~1,700 output tokens and
+# 46s for a four-line answer. Both of this agent's model tasks are narrow —
+# classify an intent, word an answer from sections it was handed — and every
+# decision that matters is made in code, so the reasoning buys nothing here.
+# Measured: 46s -> under 2s with it off. Capping max_tokens instead truncates
+# the reasoning mid-flight and yields invalid JSON, so it is not the lever.
+LLM_DISABLE_REASONING = True
+LLM_MAX_TOKENS = 800  # a bound on a runaway reply, well clear of a normal one
+
 # The model is free, so real spend is 0. These are list prices for a comparable
 # paid model, used only to show an estimate. Labelled as an estimate in the UI.
 ESTIMATED_USD_PER_1M_INPUT = Decimal("0.06")

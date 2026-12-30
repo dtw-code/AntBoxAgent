@@ -74,18 +74,22 @@ class OpenRouterLLM:
         self.model = model or os.environ["OPENROUTER_MODEL"]
 
     def complete(self, system: str, user: str) -> LLMResult:
+        payload: dict = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+            "max_tokens": config.LLM_MAX_TOKENS,
+        }
+        if config.LLM_DISABLE_REASONING:
+            payload["reasoning"] = {"enabled": False}
         response = httpx.post(
             config.OPENROUTER_URL,
             headers={"Authorization": f"Bearer {self.api_key}"},
-            json={
-                "model": self.model,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-                "temperature": 0,
-                "response_format": {"type": "json_object"},
-            },
+            json=payload,
             timeout=config.LLM_TIMEOUT_SECONDS,
         )
         response.raise_for_status()

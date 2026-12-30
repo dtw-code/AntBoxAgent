@@ -232,7 +232,7 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
         action = propose_action(deps.backend, state["thread_id"], snapshot, verdict)
         lines = [
             f"{snapshot.order.id} ({snapshot.order.item}) can be refunded.",
-            f"Item: INR {verdict.item_refund}",
+            f"Item: INR {verdict.item_amount}",
         ]
         if verdict.restocking_fee:
             lines.append(

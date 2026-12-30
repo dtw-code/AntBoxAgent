@@ -140,7 +140,7 @@ function openApproval(actionId, eligibility, orderId) {
   };
 
   add("Order", orderId || "—");
-  add("Item refund", inr(eligibility.item_refund));
+  add("Item", inr(eligibility.item_amount));
   if (Number(eligibility.restocking_fee) > 0) {
     const rate = Math.round(Number(eligibility.restocking_rate) * 100);
     add(`Restocking fee (${rate}%)`, "−" + inr(eligibility.restocking_fee), "fee");

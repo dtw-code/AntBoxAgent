@@ -6,7 +6,9 @@
 - Checkpoint 2 done in code: `app/api.py` and `app/container.py`. All six contract endpoints exist, 94 tests pass with fakes.
 - Checkpoint 3 (part): `static/` UI done — chat with verdict badges and a collapsible trace, 15 presets, chaos toggle, approval dialog, four tables and a metrics strip. Checked in a browser against fakes; both chaos orders behave correctly.
 - Checkpoint 3 done: `evals/` with 15 cases, 5 groups, 15/15 offline. 96 unit tests pass. One real bug found by the evals and logged in `FAILURES.md`.
-- Next: live run against Supabase and OpenRouter, then metrics/trace polish and the 35-case expansion. Still waiting on DATABASE_URL and the OpenRouter values.
+- Live run done against project `motlldwhcdrnmnxbokvi`: database, `embed`, `search_policy`, OpenRouter and all six endpoints work end to end. Chaos orders behave; refunds, escalations and metrics are written.
+- Two real bugs found live and fixed: the proposal breakdown did not add up on screen, and a policy question took 46s. Both in `FAILURES.md`.
+- Next: Render deploy, then the 35-case expansion. 98 unit tests, 15/15 evals.
 
 ## Codex
 - Updated `reset_demo()` locally and live via MCP migration `preserve_metrics_on_demo_reset` to retain `request_metrics`. Verified two consecutive resets restore all four seed tables, clear actions/escalations, and preserve metrics and policies. Metrics was initially empty, so verification used a temporary row and rolled back all test data changes.
