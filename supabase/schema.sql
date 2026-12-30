@@ -89,7 +89,7 @@ begin
   if not exists (select from opsledger_seed.orders) then
     raise exception 'Load seed.sql before resetting the demo';
   end if;
-  truncate public.pending_actions, public.escalations, public.request_metrics,
+  truncate public.pending_actions, public.escalations,
     public.refunds, public.shipments, public.orders, public.accounts;
   insert into public.accounts select * from opsledger_seed.accounts;
   insert into public.orders select * from opsledger_seed.orders;

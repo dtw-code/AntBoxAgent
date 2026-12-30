@@ -224,6 +224,51 @@ class PostgresBackend:
                 (thread_id, latency_ms, tokens_in, tokens_out, cost_usd),
             )
 
+    # --- views for the UI ----------------------------------------------
+    def _rows(self, sql: str) -> list[dict[str, Any]]:
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute(sql)
+            return [dict(row) for row in cur.fetchall()]
+
+    def list_orders(self) -> list[dict[str, Any]]:
+        return self._rows(
+            """
+            select o.id, o.item, o.category, o.amount, o.shipping_fee,
+                   o.final_sale, o.defect_verified, o.ordered_at,
+                   a.name as account, a.tier, a.region,
+                   s.status, s.delivered_at,
+                   exists (select 1 from refunds r where r.order_id = o.id) as refunded
+            from orders o
+            join accounts a on a.id = o.account_id
+            left join shipments s on s.order_id = o.id
+            order by o.id
+            """
+        )
+
+    def list_refunds(self) -> list[dict[str, Any]]:
+        return self._rows(
+            "select order_id, amount, idempotency_key, created_at"
+            " from refunds order by created_at desc"
+        )
+
+    def list_pending_actions(self) -> list[dict[str, Any]]:
+        return self._rows(
+            "select id, thread_id, order_id, amount, breakdown, status, created_at"
+            " from pending_actions order by created_at desc"
+        )
+
+    def list_escalations(self) -> list[dict[str, Any]]:
+        return self._rows(
+            "select order_id, reason, created_at from escalations"
+            " order by created_at desc"
+        )
+
+    def list_metrics(self) -> list[dict[str, Any]]:
+        return self._rows(
+            "select thread_id, latency_ms, tokens_in, tokens_out, cost_usd,"
+            " created_at from request_metrics order by created_at"
+        )
+
     def reset_demo(self) -> None:
         with self._connect() as conn, conn.cursor() as cur:
             cur.execute("select reset_demo()")

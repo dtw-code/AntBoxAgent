@@ -24,7 +24,7 @@ from langgraph.graph import END, START, StateGraph
 from app import config
 from app.backend import Backend
 from app.embeddings import Embedder
-from app.llm import LLM, Usage, answer_from_chunks, understand, verify_citations
+from app.llm import LLM, Usage, active_usage, answer_from_chunks, understand, verify_citations
 from app.llm import ModelOutputError
 from app.models import Eligibility, PolicyChunk
 from app.tools import check_eligibility, escalate, lookup_order, propose_action, retrieve_policy
@@ -69,13 +69,15 @@ def _last_user_message(state: State) -> str:
 
 
 def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
-    usage = deps.usage or Usage()
+    def usage() -> Usage:
+        # Per request, so concurrent threads never share a token count.
+        return deps.usage or active_usage()
 
     # --- nodes -------------------------------------------------------------
     def understand_node(state: State) -> dict[str, Any]:
         message = _last_user_message(state)
         try:
-            parsed = understand(deps.llm, message, usage)
+            parsed = understand(deps.llm, message, usage())
         except ModelOutputError as exc:
             return {
                 "intent": "other",
@@ -127,7 +129,7 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
         ]
         question = _last_user_message(state)
         try:
-            draft = answer_from_chunks(deps.llm, question, chunks, usage)
+            draft = answer_from_chunks(deps.llm, question, chunks, usage())
         except ModelOutputError as exc:
             return {
                 "reply": "",

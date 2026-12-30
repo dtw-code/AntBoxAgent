@@ -78,7 +78,52 @@ class FakeBackend:
 
     def record_metrics(self, thread_id, latency_ms, tokens_in, tokens_out,
                        cost_usd) -> None:
-        self.metrics.append({"thread_id": thread_id, "latency_ms": latency_ms})
+        self.metrics.append({
+            "thread_id": thread_id, "latency_ms": latency_ms,
+            "tokens_in": tokens_in, "tokens_out": tokens_out,
+            "cost_usd": str(cost_usd),
+        })
+
+    # --- views ---
+    def list_orders(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": s.order.id, "item": s.order.item, "category": s.order.category,
+                "amount": str(s.order.amount), "shipping_fee": str(s.order.shipping_fee),
+                "final_sale": s.order.final_sale,
+                "defect_verified": s.order.defect_verified,
+                "ordered_at": str(s.order.ordered_at),
+                "account": s.account.name, "tier": s.account.tier,
+                "region": s.account.region, "status": s.shipment.status,
+                "delivered_at": str(s.shipment.delivered_at or ""),
+                "refunded": s.order.id in self.refunds,
+            }
+            for s in sorted(self.orders.values(), key=lambda s: s.order.id)
+        ]
+
+    def list_refunds(self) -> list[dict[str, Any]]:
+        return [{"order_id": k, "amount": str(v)} for k, v in self.refunds.items()]
+
+    def list_pending_actions(self) -> list[dict[str, Any]]:
+        return [
+            {"id": a.id, "thread_id": a.thread_id, "order_id": a.order_id,
+             "amount": str(a.amount), "breakdown": a.breakdown, "status": a.status}
+            for a in self.actions.values()
+        ]
+
+    def list_escalations(self) -> list[dict[str, Any]]:
+        return [{"order_id": o, "reason": r} for o, r in self.escalations]
+
+    def list_metrics(self) -> list[dict[str, Any]]:
+        return list(self.metrics)
+
+    def reset_demo(self) -> None:
+        self.reset_calls = getattr(self, "reset_calls", 0) + 1
+        self.actions.clear()
+        self.refunds.clear()
+        self.refund_keys.clear()
+        self.escalations.clear()
+        self.shipment_writes.clear()
 
 
 class FakeEmbedder:

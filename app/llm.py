@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Protocol, Sequence
@@ -49,6 +50,18 @@ class Usage:
             Decimal(self.tokens_in) / million * config.ESTIMATED_USD_PER_1M_INPUT
             + Decimal(self.tokens_out) / million * config.ESTIMATED_USD_PER_1M_OUTPUT
         )
+
+
+CURRENT_USAGE: ContextVar["Usage | None"] = ContextVar("current_usage", default=None)
+
+
+def active_usage() -> Usage:
+    """The Usage for the request being handled, one per request not per graph."""
+    usage = CURRENT_USAGE.get()
+    if usage is None:
+        usage = Usage()
+        CURRENT_USAGE.set(usage)
+    return usage
 
 
 class LLM(Protocol):
