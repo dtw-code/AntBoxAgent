@@ -4,8 +4,9 @@ A support agent for refund requests. It reads a customer message, finds the
 relevant policy, applies the refund rules in code, and proposes an action that
 a human approves before any money moves.
 
-**Status:** in progress. Checkpoint 1 complete (schema, seed, policy documents,
-rules engine). See [PLAN.md](PLAN.md) for the schedule.
+**Status:** in progress. The agent, API, UI and eval suite are built and pass
+offline; nothing has yet run against the hosted database. See [PLAN.md](PLAN.md)
+for the schedule and [FAILURES.md](FAILURES.md) for defects found on the way.
 
 ## Design in one paragraph
 
@@ -45,6 +46,22 @@ py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m pytest
 ```
+
+## Running the evals
+
+```
+.venv\Scripts\python.exe -m evals.run
+```
+
+Fifteen cases, three in each of five groups: conflicting policy, multi-step
+with memory, chaos and idempotency, unanswerable, and injection and bypass.
+Every check is ordinary Python looking at amounts, cited sections and stored
+state — no model grades another model.
+
+The run uses the real graph, rules, API and refund executor. Only two things
+are swapped: the database becomes an in-memory store built by parsing
+`supabase/seed.sql`, and the model becomes a deterministic stub. So the suite
+measures the system's behaviour, not the live model's wording.
 
 ## Configuration
 

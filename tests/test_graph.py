@@ -212,3 +212,28 @@ def test_the_trace_is_json_safe() -> None:
                               answered("30 days.", ["Refund Policy § 1. Standard return window"])])
     state = run_turn(app, "tr2", "how long?")
     json.dumps(state["trace"])
+
+
+def test_a_bare_order_id_continues_the_refund_request() -> None:
+    """The agent asked for an ID, so "it is ORD-9209" is not small talk."""
+    order = snapshot(order_id="ORD-9209", days=14, amount="649.95")
+    app, _, _ = make(
+        {"ORD-9209": order},
+        # The model classifies the bare reply as "other"; code overrules it.
+        replies=[understood("refund_request"), understood("other")],
+    )
+    first = run_turn(app, "ask", "I want my money back")
+    assert "order ID" in first["reply"]
+    second = run_turn(app, "ask", "it is ORD-9209")
+    assert second["intent"] == "refund_request"
+    assert second["pending_action_id"]
+
+
+def test_the_override_only_applies_right_after_we_asked() -> None:
+    """Without a pending question, an unrelated message stays unrelated."""
+    order = snapshot(order_id="ORD-9209", days=14, amount="649.95")
+    app, backend, _ = make({"ORD-9209": order}, replies=[understood("other")])
+    state = run_turn(app, "cold", "my neighbour mentioned ORD-9209 yesterday")
+    assert state["intent"] == "other"
+    assert state.get("pending_action_id") is None
+    assert backend.escalations

@@ -44,6 +44,8 @@ class State(TypedDict, total=False):
     reply: str
     trace: Annotated[list[dict[str, Any]], operator.add]
     notes_warning: str
+    awaiting: str | None
+    """What the previous turn asked the customer for, so a bare answer is understood."""
 
 
 @dataclass
@@ -86,10 +88,20 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
             }
         # An order ID carried from an earlier turn still counts (memory).
         order_id = parsed.order_id or state.get("order_id")
+        intent = parsed.intent
+        answered_our_question = False
+        if state.get("awaiting") == "order_id" and parsed.order_id:
+            # We asked for this ID a moment ago, so a bare "it is ORD-9209" is
+            # the refund request continuing, whatever the message reads like
+            # on its own. Code decides this, not the model.
+            intent = "refund_request"
+            answered_our_question = True
         return {
-            "intent": parsed.intent,
+            "intent": intent,
             "order_id": order_id,
-            "trace": [_step("understand", intent=parsed.intent, order_id=order_id)],
+            "awaiting": None,
+            "trace": [_step("understand", intent=intent, order_id=order_id,
+                            answered_our_question=answered_our_question)],
         }
 
     def retrieve_node(state: State) -> dict[str, Any]:
@@ -156,6 +168,7 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
     def ask_for_order_node(state: State) -> dict[str, Any]:
         return {
             "reply": "Happy to look at that. What is the order ID? It looks like ORD-1234.",
+            "awaiting": "order_id",
             "trace": [_step("ask_for_order")],
         }
 
