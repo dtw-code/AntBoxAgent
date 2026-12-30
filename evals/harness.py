@@ -166,6 +166,11 @@ class Run:
     def escalations(self) -> list[tuple[str | None, str]]:
         return self.backend.escalations
 
+    @property
+    def pending_actions(self) -> list[dict[str, Any]]:
+        """Every proposal the run produced, with the status it ended on."""
+        return self.backend.list_pending_actions()
+
     def citations(self) -> list[str]:
         """The sections the reply actually cited, not the ones retrieved."""
         return re.findall(r"\[([^\[\]]+ § [^\[\]]+)\]", self.reply)

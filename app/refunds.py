@@ -79,6 +79,9 @@ def _attempt_refund(
 
     previous_status, attempts = progress.previous_status, progress.attempts
     for attempt in range(1, config.MAX_REFUND_ATTEMPTS + 1):
+        started = time.perf_counter()
+        def took() -> int:
+            return int(round((time.perf_counter() - started) * 1000))
         try:
             progress.money = "unknown"
             service.refund(action.order_id, action.amount, action.idempotency_key)
@@ -86,7 +89,7 @@ def _attempt_refund(
             progress.money = "sent"
             # The money already went out. Treat it as done, never send twice.
             backend.set_action_status(action.id, "executed")
-            attempts.append(RefundAttempt(attempt, True, "duplicate"))
+            attempts.append(RefundAttempt(attempt, True, "duplicate", ms=took()))
             return ExecutionResult(
                 ok=True,
                 status="duplicate",
@@ -95,9 +98,13 @@ def _attempt_refund(
             )
         except RefundServiceError as exc:
             progress.money = "not_sent"
-            attempts.append(RefundAttempt(attempt, False, exc.kind, {"detail": str(exc)}))
+            record = RefundAttempt(attempt, False, exc.kind, {"detail": str(exc)},
+                                   ms=took())
+            attempts.append(record)
             if attempt < config.MAX_REFUND_ATTEMPTS:
-                sleep(BACKOFF_SECONDS[min(attempt - 1, len(BACKOFF_SECONDS) - 1)])
+                backoff = BACKOFF_SECONDS[min(attempt - 1, len(BACKOFF_SECONDS) - 1)]
+                record.waited_ms = int(backoff * 1000)
+                sleep(backoff)
             continue
 
         progress.money = "sent"
@@ -106,7 +113,7 @@ def _attempt_refund(
         except DuplicateRefund:
             pass  # a retry landed twice at the service; the unique key held
         backend.set_action_status(action.id, "executed")
-        attempts.append(RefundAttempt(attempt, True))
+        attempts.append(RefundAttempt(attempt, True, ms=took()))
         return ExecutionResult(
             ok=True,
             status="executed",

@@ -104,6 +104,10 @@ class RefundAttempt:
     ok: bool
     error: str | None = None
     detail: dict[str, Any] = field(default_factory=dict)
+    ms: int = 0
+    """How long the call to the refund service took."""
+    waited_ms: int = 0
+    """The backoff slept before the next attempt. 0 on the last one."""
 
 
 @dataclass(frozen=True)

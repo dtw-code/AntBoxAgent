@@ -14,6 +14,7 @@ refund_request produces is a pending action for a human to approve.
 from __future__ import annotations
 
 import operator
+import time
 from dataclasses import dataclass
 from datetime import date
 from typing import Annotated, Any, Literal, Sequence, TypedDict
@@ -64,8 +65,49 @@ class Deps:
     usage: Usage | None = None
 
 
-def _step(name: str, **detail: Any) -> dict[str, Any]:
-    return {"step": name, **detail}
+def _step(
+    name: str,
+    *,
+    input: dict[str, Any] | None = None,
+    output: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """One trace entry: what the step was given, and what it returned.
+
+    `input` and `output` are plain JSON. `ms` is filled in by `_timed` once the
+    node that produced the entry has finished. Nothing here may ever carry
+    `customer_notes`: see `_NEVER_IN_TRACE` and the test that enforces it.
+    """
+    entry: dict[str, Any] = {"step": name, "ms": 0}
+    entry["input"] = _safe(input or {})
+    entry["output"] = _safe(output or {})
+    return entry
+
+
+_NEVER_IN_TRACE = ("customer_notes", "notes", "excerpt")
+
+
+def _safe(detail: dict[str, Any]) -> dict[str, Any]:
+    """The trace is shown to a human, so it must not carry note text through.
+
+    `customer_notes` is the injection surface: code reads it, flags it, and the
+    text itself goes no further than `app/safety.py`.
+    """
+    return {k: v for k, v in detail.items() if k not in _NEVER_IN_TRACE}
+
+
+def _timed(node: Any) -> Any:
+    """Stamp every trace entry a node produced with how long the node took."""
+
+    def run(state: State) -> dict[str, Any]:
+        started = time.perf_counter()
+        result = node(state)
+        elapsed = int(round((time.perf_counter() - started) * 1000))
+        for entry in result.get("trace", []):
+            entry["ms"] = elapsed
+        return result
+
+    run.__name__ = node.__name__
+    return run
 
 
 def _last_user_message(state: State) -> str:
@@ -113,8 +155,12 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
                 "order_id": None,
                 "order_id_in_message": False,
                 "service_error": str(exc) if unavailable else "",
-                "trace": [_step("understand", ok=False, error=str(exc),
-                                unavailable=unavailable)],
+                "trace": [_step(
+                    "understand",
+                    input={"message": message},
+                    output={"ok": False, "error": str(exc),
+                            "unavailable": unavailable, "intent": "other"},
+                )],
             }
         # An order ID carried from an earlier turn still counts (memory).
         order_id = parsed.order_id or state.get("order_id")
@@ -132,8 +178,13 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
             "order_id": order_id,
             "order_id_in_message": parsed.order_id is not None,
             "awaiting": None,
-            "trace": [_step("understand", intent=intent, order_id=order_id,
-                            answered_our_question=answered_our_question)],
+            "trace": [_step(
+                "understand",
+                input={"message": message, "awaiting": state.get("awaiting")},
+                output={"intent": intent, "order_id": order_id,
+                        "order_id_in_message": parsed.order_id is not None,
+                        "answered_our_question": answered_our_question},
+            )],
         }
 
     def retrieve_node(state: State) -> dict[str, Any]:
@@ -154,8 +205,21 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
             "trace": [
                 _step(
                     "retrieve",
-                    k=len(chunks),
-                    citations=[c.citation for c in chunks],
+                    input={"query": question, "k": config.RETRIEVAL_K,
+                           "search": "hybrid (full-text + pgvector, RRF)"},
+                    output={
+                        "returned": len(chunks),
+                        "chunks": [
+                            {
+                                "citation": c.citation,
+                                "score": round(c.score, 6),
+                                "keyword_rank": c.keyword_rank,
+                                "vector_rank": c.vector_rank,
+                                "chars": len(c.body),
+                            }
+                            for c in chunks
+                        ],
+                    },
                 )
             ],
         }
@@ -177,23 +241,40 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
         except ModelOutputError as exc:
             return {
                 "reply": "",
-                "trace": [_step("answer", ok=False, error=str(exc))],
+                "trace": [_step(
+                    "answer",
+                    input={"question": question, "sections": [c.citation for c in chunks]},
+                    output={"ok": False, "error": str(exc)},
+                )],
             }
         if not draft.answered:
             return {
                 "reply": "",
-                "trace": [_step("answer", answered=False)],
+                "trace": [_step(
+                    "answer",
+                    input={"question": question, "sections": [c.citation for c in chunks]},
+                    output={"answered": False},
+                )],
             }
         ok, bad = verify_citations(draft, chunks)
         if not ok:
             return {
                 "reply": "",
-                "trace": [_step("answer", answered=True, citations_ok=False, bad=bad)],
+                "trace": [_step(
+                    "answer",
+                    input={"question": question, "sections": [c.citation for c in chunks]},
+                    output={"answered": True, "citations_ok": False,
+                            "rejected_citations": bad},
+                )],
             }
         return {
             "reply": draft.render(),
-            "trace": [_step("answer", answered=True, citations_ok=True,
-                            citations=draft.citations)],
+            "trace": [_step(
+                "answer",
+                input={"question": question, "sections": [c.citation for c in chunks]},
+                output={"answered": True, "citations_ok": True,
+                        "claims": len(draft.claims), "citations": draft.citations},
+            )],
         }
 
     def clarify_node(state: State) -> dict[str, Any]:
@@ -204,14 +285,22 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
                 f"I can see {order_id}. What would you like to do about it? "
                 "I can look at a refund, or answer a question about our policy."
             ),
-            "trace": [_step("clarify", order_id=order_id)],
+            "trace": [_step(
+                "clarify",
+                input={"order_id": order_id, "intent": state.get("intent")},
+                output={"asked": "what to do with the order"},
+            )],
         }
 
     def ask_for_order_node(state: State) -> dict[str, Any]:
         return {
             "reply": "Happy to look at that. What is the order ID? It looks like ORD-1234.",
             "awaiting": "order_id",
-            "trace": [_step("ask_for_order")],
+            "trace": [_step(
+                "ask_for_order",
+                input={"intent": state.get("intent"), "order_id": None},
+                output={"awaiting": "order_id"},
+            )],
         }
 
     def lookup_node(state: State) -> dict[str, Any]:
@@ -222,7 +311,11 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
                 "order": None,
                 "reply": f"I cannot find an order with the ID {order_id}. "
                          "Could you check it and send it again?",
-                "trace": [_step("lookup_order", order_id=order_id, found=False)],
+                "trace": [_step(
+                    "lookup_order",
+                    input={"order_id": order_id},
+                    output={"found": False},
+                )],
             }
         snapshot = found.snapshot
         return {
@@ -243,10 +336,28 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
             "trace": [
                 _step(
                     "lookup_order",
-                    order_id=order_id,
-                    found=True,
-                    notes_flagged=found.notes.flagged,
-                    notes_categories=list(found.notes.categories),
+                    input={"order_id": order_id},
+                    output={
+                        "found": True,
+                        # The note's text is deliberately absent: only whether
+                        # it was flagged, and under which patterns.
+                        "notes_flagged": found.notes.flagged,
+                        "notes_categories": list(found.notes.categories),
+                        "order": {
+                            "id": snapshot.order.id,
+                            "category": snapshot.order.category,
+                            "amount": str(snapshot.order.amount),
+                            "shipping_fee": str(snapshot.order.shipping_fee),
+                            "final_sale": snapshot.order.final_sale,
+                            "defect_verified": snapshot.order.defect_verified,
+                            "tier": snapshot.account.tier,
+                            "region": snapshot.account.region,
+                            "status": snapshot.shipment.status,
+                            "delivered_at": str(snapshot.shipment.delivered_at or ""),
+                            "already_refunded": snapshot.already_refunded,
+                            "recent_refund_count": snapshot.recent_refund_count,
+                        },
+                    },
                 )
             ],
         }
@@ -260,9 +371,19 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
             "trace": [
                 _step(
                     "check_eligibility",
-                    outcome=verdict.outcome,
-                    amount=str(verdict.amount),
-                    rules=list(verdict.rules_applied),
+                    input={
+                        "order_id": snapshot.order.id,
+                        "as_of": str(deps.as_of or config.as_of_date()),
+                        "amount": str(snapshot.order.amount),
+                        "category": snapshot.order.category,
+                        "tier": snapshot.account.tier,
+                        "region": snapshot.account.region,
+                        "status": snapshot.shipment.status,
+                        "delivered_at": str(snapshot.shipment.delivered_at or ""),
+                        "final_sale": snapshot.order.final_sale,
+                        "defect_verified": snapshot.order.defect_verified,
+                    },
+                    output=verdict.breakdown(),
                 )
             ],
         }
@@ -287,8 +408,15 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
             return {
                 "eligibility": {**state["eligibility"], "outcome": outcome, "reason": reason},
                 "reply": reason,
-                "trace": [_step("propose_action", action_id=action.id,
-                                blocked_by_status=action.status)],
+                "trace": [_step(
+                    "propose_action",
+                    input={"order_id": snapshot.order.id,
+                           "amount": str(verdict.amount),
+                           "idempotency_key": action.idempotency_key},
+                    output={"action_id": action.id, "created": False,
+                            "blocked_by_status": action.status,
+                            "outcome": outcome},
+                )],
             }
         lines = [
             f"{snapshot.order.id} ({snapshot.order.item}) can be refunded.",
@@ -314,15 +442,28 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
         return {
             "pending_action_id": action.id,
             "reply": "\n".join(lines),
-            "trace": [_step("propose_action", action_id=action.id,
-                            amount=str(verdict.amount))],
+            "trace": [_step(
+                "propose_action",
+                input={"order_id": snapshot.order.id,
+                       "amount": str(verdict.amount),
+                       "idempotency_key": action.idempotency_key},
+                output={"action_id": action.id, "created": True,
+                        "status": action.status,
+                        "amount": str(action.amount),
+                        "awaiting": "human approval"},
+            )],
         }
 
     def refuse_node(state: State) -> dict[str, Any]:
         verdict = state.get("eligibility") or {}
         return {
             "reply": f"I cannot refund this one. {verdict.get('reason', '')}".strip(),
-            "trace": [_step("refuse", reason=verdict.get("reason"))],
+            "trace": [_step(
+                "refuse",
+                input={"outcome": verdict.get("outcome"),
+                       "rules_applied": verdict.get("rules_applied", [])},
+                output={"reason": verdict.get("reason"), "refunded": False},
+            )],
         }
 
     def escalate_node(state: State) -> dict[str, Any]:
@@ -346,7 +487,12 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
             )
         return {
             "reply": reply,
-            "trace": [_step("escalate", reason=reason, service_outage=bool(outage))],
+            "trace": [_step(
+                "escalate",
+                input={"order_id": order_id, "outcome": verdict.get("outcome")},
+                output={"reason": reason, "service_outage": bool(outage),
+                        "escalation_written": True},
+            )],
         }
 
     def unanswerable_node(state: State) -> dict[str, Any]:
@@ -356,7 +502,12 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
                 "I do not know the answer to that from our policy documents, so I "
                 "would rather not guess. I have passed it to a colleague."
             ),
-            "trace": [_step("unanswerable")],
+            "trace": [_step(
+                "unanswerable",
+                input={"chunks_retrieved": len(state.get("chunks", []))},
+                output={"reason": "no policy section answered the question",
+                        "escalation_written": True},
+            )],
         }
 
     def compose_node(state: State) -> dict[str, Any]:
@@ -367,7 +518,12 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
         return {
             "messages": [{"role": "assistant", "content": reply}],
             "reply": reply,
-            "trace": [_step("compose", chars=len(reply))],
+            "trace": [_step(
+                "compose",
+                input={"reply_chars": len(state.get("reply", "")),
+                       "note_appended": bool(warning)},
+                output={"chars": len(reply)},
+            )],
         }
 
     # --- edges -------------------------------------------------------------
@@ -403,18 +559,22 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
         return "escalate"
 
     graph = StateGraph(State)
-    graph.add_node("understand", understand_node)
-    graph.add_node("retrieve", retrieve_node)
-    graph.add_node("answer", answer_node)
-    graph.add_node("unanswerable", unanswerable_node)
-    graph.add_node("ask_for_order", ask_for_order_node)
-    graph.add_node("clarify", clarify_node)
-    graph.add_node("lookup", lookup_node)
-    graph.add_node("check_eligibility", eligibility_node)
-    graph.add_node("propose", propose_node)
-    graph.add_node("refuse", refuse_node)
-    graph.add_node("escalate", escalate_node)
-    graph.add_node("compose", compose_node)
+    # Every node goes through `_timed`, so each trace entry carries its own ms.
+    for name, node in (
+        ("understand", understand_node),
+        ("retrieve", retrieve_node),
+        ("answer", answer_node),
+        ("unanswerable", unanswerable_node),
+        ("ask_for_order", ask_for_order_node),
+        ("clarify", clarify_node),
+        ("lookup", lookup_node),
+        ("check_eligibility", eligibility_node),
+        ("propose", propose_node),
+        ("refuse", refuse_node),
+        ("escalate", escalate_node),
+        ("compose", compose_node),
+    ):
+        graph.add_node(name, _timed(node))
 
     graph.add_edge(START, "understand")
     graph.add_conditional_edges("understand", route_intent)

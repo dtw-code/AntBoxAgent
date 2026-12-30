@@ -266,3 +266,26 @@ changing what `/data` reports.
 
 **Lesson:** a control whose only transport is a side field on an unrelated
 request is not wired up. Server state needs a way to be set that names it.
+
+## 9. The configured model stopped answering at all
+
+**Found:** on the live run after the trace and metrics work, 30 December.
+
+**What happened:** every message came back as "I am having trouble reaching the
+system that reads your message". `nvidia/nemotron-3.5-super-vl:free` accepted
+the request and then never responded — a 45-second read timeout on every call,
+not a 429 and not an auth failure. The key was fine (`GET /api/v1/key` answered
+200) and the model was still listed as available. Its sibling
+`nvidia/nemotron-3.5-lightning:free` answered the same request in 1.0s.
+
+**Why it was not a bug:** nothing had to be fixed in the agent. Defect 7's
+handling covered it exactly — `ModelUnavailable`, a reply that says the system
+could not be reached, an escalation written, and no guessed verdict. The trace
+recorded `understand` failing with the reason and 45,300ms against it, which is
+how the cause was found at all. The only change was `OPENROUTER_MODEL` in
+`.env`.
+
+**Lesson:** "the model is down" has more than one shape. A rate limit announces
+itself with a status code; a model that hangs looks exactly like a network
+fault, and only per-step timing in the trace tells them apart. Worth having a
+second model slug known to work before a demo, since the config is one line.

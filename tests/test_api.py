@@ -207,6 +207,8 @@ def test_metrics_are_empty_before_any_request() -> None:
     body = client.get("/metrics").json()
     assert body["requests"] == 0
     assert body["latency_ms"]["p50"] is None
+    assert body["per_message"]["tokens"]["p50"] is None
+    assert body["per_message"]["estimated_cost_usd"]["p50"] is None
 
 
 def test_metrics_report_percentiles_tokens_and_cost() -> None:
@@ -221,6 +223,35 @@ def test_metrics_report_percentiles_tokens_and_cost() -> None:
     assert body["tokens"]["total"] == body["tokens"]["in"] + body["tokens"]["out"]
     assert body["cost_usd"]["actual"] == "0"
     assert Decimal(body["cost_usd"]["estimated"]) > 0
+
+
+def test_metrics_report_tokens_and_cost_per_message() -> None:
+    """Totals grow with the demo; the per-message figures are the comparable ones."""
+    client, _, _ = build([understood("refund_request")] * 3)
+    replies = [client.post("/chat", json={"message": "refund ORD-9001"}).json()
+               for _ in range(3)]
+    body = client.get("/metrics").json()
+    each = body["per_message"]
+
+    assert each["tokens"]["p50"] == replies[0]["usage"]["tokens_in"] + \
+        replies[0]["usage"]["tokens_out"]
+    assert each["tokens"]["p95"] >= each["tokens"]["p50"]
+    assert each["tokens"]["max"] * 3 == body["tokens"]["total"]
+    assert Decimal(each["estimated_cost_usd"]["p50"]) > 0
+    assert Decimal(each["estimated_cost_usd"]["p50"]) == \
+        Decimal(replies[0]["usage"]["estimated_cost_usd"])
+    # Three identical messages, so the mean is the total split three ways.
+    assert Decimal(each["estimated_cost_usd"]["mean"]) * 3 == \
+        Decimal(body["cost_usd"]["estimated"])
+
+
+def test_each_reply_carries_its_own_tokens_and_cost() -> None:
+    client, _, _ = build([understood("refund_request")])
+    usage = client.post("/chat", json={"message": "refund ORD-9001"}).json()["usage"]
+    assert usage["llm_calls"] == 1
+    assert usage["tokens_in"] > 0 and usage["tokens_out"] > 0
+    assert Decimal(usage["estimated_cost_usd"]) > 0
+    assert usage["latency_ms"] >= 0
 
 
 # --- /chaos ------------------------------------------------------------------
@@ -331,3 +362,45 @@ def test_a_rate_limited_model_gives_an_answer_not_a_500() -> None:
     assert "try again" in body["reply"]
     assert backend.refunds == {}
     assert backend.escalations and "429" in backend.escalations[0][1]
+
+
+# --- the approval's own trace ------------------------------------------------
+def test_approve_traces_every_retry_it_made() -> None:
+    """The chat trace stops at the proposal, so approval carries its own."""
+    client, _, _ = build([understood("refund_request")], chaos=True)
+    action_id = client.post("/chat", json={"message": "refund ORD-9001"}).json()[
+        "pending_action_id"
+    ]
+    body = client.post(f"/actions/{action_id}/approve").json()
+
+    trace = body["trace"]
+    assert [entry["step"] for entry in trace] == [
+        "execute_refund", "execute_refund", "execute_refund", "settle",
+    ]
+    for entry in trace:
+        assert set(entry) == {"step", "ms", "input", "output"}
+        assert isinstance(entry["ms"], int)
+    tries = trace[:3]
+    assert [t["input"]["attempt"] for t in tries] == [1, 2, 3]
+    assert [t["output"]["ok"] for t in tries] == [False, False, True]
+    assert tries[0]["output"]["error"] == "unavailable"
+    # The first two waited before the next try; the one that worked did not.
+    assert tries[0]["output"]["retry_in_ms"] and tries[2]["output"]["retry_in_ms"] is None
+    assert trace[-1]["output"] == {
+        "ok": True, "status": "executed", "shipment_restored_to": None,
+    }
+    assert body["latency_ms"] >= 0
+    json.dumps(trace)
+
+
+def test_the_failed_approval_trace_shows_three_timeouts() -> None:
+    client, _, _ = build([understood("refund_request")], chaos=True)
+    action_id = client.post("/chat", json={"message": "cancel ORD-9002"}).json()[
+        "pending_action_id"
+    ]
+    body = client.post(f"/actions/{action_id}/approve").json()
+    tries = [e for e in body["trace"] if e["step"] == "execute_refund"]
+    assert len(tries) == 3
+    assert all(t["output"]["ok"] is False for t in tries)
+    assert all(t["output"]["error"] == "timeout" for t in tries)
+    assert body["trace"][-1]["output"]["shipment_restored_to"] == "shipped"

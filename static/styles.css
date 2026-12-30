@@ -106,8 +106,18 @@ details.trace { margin-top: 8px; }
 details.trace summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 details.trace ol { margin: 8px 0 0; padding-left: 18px; }
 details.trace li { font-family: var(--mono); font-size: 11.5px; color: var(--muted);
-  margin-bottom: 3px; }
+  margin-bottom: 7px; }
 details.trace b { color: var(--text); font-weight: 600; }
+details.trace .step-head { display: flex; gap: 8px; align-items: baseline; }
+details.trace .ms { font-size: 10.5px; opacity: .75; }
+details.trace .io { display: flex; gap: 6px; margin-top: 2px; }
+details.trace .io-label { flex: 0 0 22px; opacity: .6; text-transform: uppercase;
+  font-size: 10px; letter-spacing: .04em; padding-top: 1px; }
+details.trace .io-value { word-break: break-word; line-height: 1.45; }
+
+/* What this one message cost, under the bubble it belongs to. */
+.usage { margin-top: 6px; font-family: var(--mono); font-size: 11px;
+  color: var(--muted); opacity: .85; }
 
 .approve-row { margin-top: 10px; display: flex; gap: 8px; }
 

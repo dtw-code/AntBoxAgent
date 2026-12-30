@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app import config
 from app.container import Container, build_from_env
 from app.graph import run_turn
 from app.llm import CURRENT_USAGE, Usage
@@ -46,6 +47,15 @@ def _percentile(values: list[int], fraction: float) -> int | None:
     ordered = sorted(values)
     index = min(int(round(fraction * (len(ordered) - 1))), len(ordered) - 1)
     return ordered[index]
+
+
+def _cost_percentile(values: list[Decimal], fraction: float) -> str | None:
+    """Same nearest-rank rule as `_percentile`, kept exact in Decimal."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = min(int(round(fraction * (len(ordered) - 1))), len(ordered) - 1)
+    return str(ordered[index])
 
 
 def create_app(container: Container | None = None) -> FastAPI:
@@ -122,18 +132,50 @@ def create_app(container: Container | None = None) -> FastAPI:
         if request.chaos is not None:
             box.set_chaos(request.chaos)
 
+        started = time.perf_counter()
         result = execute_refund(box.backend, box.refund_service, action)
+        elapsed = int(round((time.perf_counter() - started) * 1000))
+
+        attempts = [
+            {"attempt": a.attempt, "ok": a.ok, "error": a.error,
+             "ms": a.ms, "waited_ms": a.waited_ms}
+            for a in result.attempts
+        ]
+        # Approval is the half of the story the chat trace cannot see, so it
+        # gets a trace of its own: one entry per try at the refund service,
+        # then the outcome.
+        trace = [
+            {
+                "step": "execute_refund",
+                "ms": a.ms,
+                "input": {"attempt": a.attempt,
+                          "of": config.MAX_REFUND_ATTEMPTS,
+                          "order_id": action.order_id,
+                          "amount": str(action.amount),
+                          "idempotency_key": action.idempotency_key},
+                "output": {"ok": a.ok, "error": a.error,
+                           "retry_in_ms": a.waited_ms or None,
+                           **a.detail},
+            }
+            for a in result.attempts
+        ]
+        trace.append({
+            "step": "settle",
+            "ms": elapsed,
+            "input": {"action_id": action_id, "attempts": len(result.attempts)},
+            "output": {"ok": result.ok, "status": result.status,
+                       "shipment_restored_to": result.shipment_restored_to},
+        })
         return {
             "ok": result.ok,
             "status": result.status,
             "message": result.message,
             "order_id": action.order_id,
             "amount": str(action.amount),
-            "attempts": [
-                {"attempt": a.attempt, "ok": a.ok, "error": a.error}
-                for a in result.attempts
-            ],
+            "attempts": attempts,
             "shipment_restored_to": result.shipment_restored_to,
+            "latency_ms": elapsed,
+            "trace": trace,
         }
 
     @app.post("/actions/{action_id}/reject")
@@ -169,9 +211,11 @@ def create_app(container: Container | None = None) -> FastAPI:
         box = get_container()
         rows = box.backend.list_metrics()
         latencies = [int(r["latency_ms"]) for r in rows]
+        per_message_tokens = [int(r["tokens_in"]) + int(r["tokens_out"]) for r in rows]
+        per_message_cost = [Decimal(str(r["cost_usd"])) for r in rows]
         tokens_in = sum(int(r["tokens_in"]) for r in rows)
         tokens_out = sum(int(r["tokens_out"]) for r in rows)
-        cost = sum((Decimal(str(r["cost_usd"])) for r in rows), Decimal("0"))
+        cost = sum(per_message_cost, Decimal("0"))
         return {
             "requests": len(rows),
             "latency_ms": {
@@ -181,6 +225,24 @@ def create_app(container: Container | None = None) -> FastAPI:
                 "max": max(latencies) if latencies else None,
             },
             "tokens": {"in": tokens_in, "out": tokens_out, "total": tokens_in + tokens_out},
+            # The totals grow with the demo; these do not, so they are the ones
+            # worth quoting. Every /chat reply carries its own figures too.
+            "per_message": {
+                "tokens": {
+                    "p50": _percentile(per_message_tokens, 0.50),
+                    "p95": _percentile(per_message_tokens, 0.95),
+                    "mean": (int(statistics.fmean(per_message_tokens))
+                             if per_message_tokens else None),
+                    "max": max(per_message_tokens) if per_message_tokens else None,
+                },
+                "estimated_cost_usd": {
+                    "p50": _cost_percentile(per_message_cost, 0.50),
+                    "p95": _cost_percentile(per_message_cost, 0.95),
+                    "mean": (str(cost / len(per_message_cost))
+                             if per_message_cost else None),
+                    "max": str(max(per_message_cost)) if per_message_cost else None,
+                },
+            },
             "cost_usd": {
                 "actual": "0",
                 "estimated": str(cost),

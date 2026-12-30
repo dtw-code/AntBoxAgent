@@ -53,6 +53,65 @@ function inr(value) {
   return "₹" + Number(value).toLocaleString("en-IN", { minimumFractionDigits: 2 });
 }
 
+/* --- the trace ------------------------------------------------------- */
+/* Each step says what it was handed and what it gave back, as JSON, with the
+   time it took. Shut by default; the whole thing is one click away. */
+function traceSummary(trace, usage) {
+  const slowest = trace.reduce((a, b) => (b.ms > a.ms ? b : a), trace[0]);
+  const parts = [`Trace · ${trace.length} steps`];
+  if (usage) parts.push(`${usage.latency_ms}ms`);
+  parts.push(`slowest: ${slowest.step} ${slowest.ms}ms`);
+  return parts.join(" · ");
+}
+
+function jsonRow(label, value) {
+  const row = el("div", "io");
+  row.appendChild(el("span", "io-label", label));
+  row.appendChild(el("span", "io-value", JSON.stringify(value, null, 1)
+    .replace(/\n\s*/g, " ")));
+  return row;
+}
+
+function traceBlock(trace, usage) {
+  const details = el("details", "trace");
+  details.appendChild(el("summary", null, traceSummary(trace, usage)));
+  const list = el("ol");
+  for (const step of trace) {
+    const item = el("li");
+    const head = el("div", "step-head");
+    head.appendChild(el("b", null, step.step));
+    head.appendChild(el("span", "ms", step.ms + "ms"));
+    item.appendChild(head);
+    if (step.input && Object.keys(step.input).length) {
+      item.appendChild(jsonRow("in", step.input));
+    }
+    if (step.output && Object.keys(step.output).length) {
+      item.appendChild(jsonRow("out", step.output));
+    }
+    list.appendChild(item);
+  }
+  details.appendChild(list);
+  return details;
+}
+
+/* What this one message cost. The totals live in the drawer; this is the
+   per-message figure, which is the one worth watching while demoing. */
+function usageLine(usage) {
+  const total = usage.tokens_in + usage.tokens_out;
+  const cost = Number(usage.estimated_cost_usd);
+  const line = el("div", "usage");
+  const bits = [
+    `${usage.latency_ms} ms`,
+    `${total} tokens (${usage.tokens_in} in / ${usage.tokens_out} out)`,
+    `~$${cost.toFixed(6)} est.`,
+    `${usage.llm_calls} model ${usage.llm_calls === 1 ? "call" : "calls"}`,
+  ];
+  line.textContent = bits.join("  ·  ");
+  line.title = "The model is free, so real spend is 0. The estimate prices the "
+    + "same tokens at a paid model's list rate.";
+  return line;
+}
+
 /* --- chat ----------------------------------------------------------- */
 function addMessage(role, text, extras = {}) {
   // The greeting is only there until the conversation starts.
@@ -69,23 +128,12 @@ function addMessage(role, text, extras = {}) {
   wrap.appendChild(bubble);
 
   if (extras.trace && extras.trace.length) {
-    const details = el("details", "trace");
-    details.appendChild(el("summary", null,
-      `Trace · ${extras.trace.length} steps` +
-      (extras.usage ? ` · ${extras.usage.latency_ms}ms · ${extras.usage.tokens_in + extras.usage.tokens_out} tokens` : "")));
-    const list = el("ol");
-    for (const step of extras.trace) {
-      const item = el("li");
-      item.appendChild(el("b", null, step.step));
-      const rest = Object.entries(step)
-        .filter(([key]) => key !== "step")
-        .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
-        .join("  ");
-      if (rest) item.appendChild(document.createTextNode("  " + rest));
-      list.appendChild(item);
-    }
-    details.appendChild(list);
-    wrap.appendChild(details);
+    wrap.appendChild(traceBlock(extras.trace, extras.usage));
+  }
+
+  // An approval has a latency but no tokens of its own: no model runs there.
+  if (extras.usage && extras.usage.tokens_in !== undefined) {
+    wrap.appendChild(usageLine(extras.usage));
   }
 
   if (extras.actionId) {
@@ -202,7 +250,12 @@ async function decide(actionId, choice) {
     if (body.shipment_restored_to) {
       text += `\nShipment put back to "${body.shipment_restored_to}".`;
     }
-    addMessage("agent", text, { verdict: body.ok ? null : "escalate" });
+    addMessage("agent", text, {
+      verdict: body.ok ? null : "escalate",
+      // Approval is where the retries happen, so it gets its own trace.
+      trace: body.trace,
+      usage: body.trace ? { latency_ms: body.latency_ms } : null,
+    });
   } catch (error) {
     pending.remove();
     addMessage("note", "Could not complete that: " + error.message);
@@ -275,13 +328,21 @@ function drawTable() {
 function drawMetrics(metrics) {
   const host = $("metrics");
   host.textContent = "";
+  const each = metrics.per_message || { tokens: {}, estimated_cost_usd: {} };
+  const ms = (value) => (value === null || value === undefined ? "—" : value + "ms");
+  const usd = (value) =>
+    value === null || value === undefined ? "—" : "$" + Number(value).toFixed(6);
   const items = [
     ["requests", metrics.requests],
-    ["p50", metrics.latency_ms.p50 === null ? "—" : metrics.latency_ms.p50 + "ms"],
-    ["p95", metrics.latency_ms.p95 === null ? "—" : metrics.latency_ms.p95 + "ms"],
-    ["tokens", metrics.tokens.total],
+    ["latency p50", ms(metrics.latency_ms.p50)],
+    ["latency p95", ms(metrics.latency_ms.p95)],
+    ["tokens total", metrics.tokens.total],
+    ["tokens / msg p50", each.tokens.p50 ?? "—"],
+    ["tokens / msg p95", each.tokens.p95 ?? "—"],
+    ["cost / msg p50", usd(each.estimated_cost_usd.p50)],
+    ["cost / msg p95", usd(each.estimated_cost_usd.p95)],
     ["cost (actual)", "$" + metrics.cost_usd.actual],
-    ["cost (est.)", "$" + Number(metrics.cost_usd.estimated).toFixed(6)],
+    ["cost (est. total)", usd(metrics.cost_usd.estimated)],
   ];
   for (const [label, value] of items) {
     const box = el("div", "metric");
