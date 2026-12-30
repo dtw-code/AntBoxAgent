@@ -100,3 +100,38 @@ class RefundAttempt:
     ok: bool
     error: str | None = None
     detail: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PolicyChunk:
+    """One `##` section of one policy document, as returned by `search_policy`."""
+
+    doc_id: str
+    doc_title: str
+    section: str
+    body: str
+    score: float
+    keyword_rank: int | None = None
+    vector_rank: int | None = None
+
+    @property
+    def citation(self) -> str:
+        return f"{self.doc_title} § {self.section}"
+
+
+@dataclass(frozen=True)
+class PendingAction:
+    """A proposed refund waiting for a human. Nothing moves until it is approved."""
+
+    id: str
+    thread_id: str
+    order_id: str
+    amount: Decimal
+    breakdown: dict[str, Any]
+    idempotency_key: str
+    status: Literal["pending", "executing", "executed", "rejected", "escalated"]
+
+
+def refund_idempotency_key(order_id: str) -> str:
+    """Deterministic, so every retry of the same refund reuses one key."""
+    return f"refund:{order_id}"

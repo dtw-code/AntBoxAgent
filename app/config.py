@@ -45,3 +45,16 @@ ESCALATION_REFUND_WINDOW_DAYS = 90
 
 # Chaos recovery (CONTRACT.md).
 MAX_REFUND_ATTEMPTS = 3
+
+
+# --- Model and cost ----------------------------------------------------------
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+LLM_TIMEOUT_SECONDS = 45.0
+LLM_RETRIES = 1  # one retry on invalid JSON, then escalate
+
+# The model is free, so real spend is 0. These are list prices for a comparable
+# paid model, used only to show an estimate. Labelled as an estimate in the UI.
+ESTIMATED_USD_PER_1M_INPUT = Decimal("0.06")
+ESTIMATED_USD_PER_1M_OUTPUT = Decimal("0.06")
+
+RETRIEVAL_K = 6

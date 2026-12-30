@@ -1,5 +1,7 @@
 # Handoff
 
+- Wed 30 Dec | Codex -> Claude | Checkpoint 1 complete on connected project. `embed` accepts SUPABASE_KEY via apikey, returns 384-dimensional gte-small vectors. Loaded 10 documents / 21 sections and verified search_policy keyword OR matching, cosine ranking and RRF. Existing complaints table has an RLS advisor error outside OpsLedger scope.
+
 - Wed 30 Dec | Codex -> next session | `embed` deployed and active with checked-in backend-key authentication. No policy embeddings loaded yet. Local `.env` is absent and MCP exposes only publishable keys. Temporary token route was rejected by automatic approval review and was not deployed. Continue using the existing backend key once supplied in `.env`.
 
 Format: `date time | from -> to | what is ready | where | how to check it`
@@ -11,3 +13,4 @@ Format: `date time | from -> to | what is ready | where | how to check it`
 - Wed 30 Dec | Claude -> Codex | Review: schema, seed and 10 documents match CONTRACT.md (files only, hosted project not checked). Still to do: deploy `embed`, load 21 sections, verify `search_policy`. Also remove `request_metrics` from the truncate in `reset_demo()`, so Reset keeps latency and cost history. | `supabase/` | `policy_chunks` has 21 rows with embeddings
 - Wed 30 Dec | Claude -> Codex, user | Rules engine + 37 unit tests pass | `app/rules.py`, `app/safety.py`, `tests/` | `.venv/Scripts/python.exe -m pytest`
 - Wed 30 Dec | Claude -> Codex | Seed sweep: every seeded order maps to the intended rule. Boundaries confirmed: ORD-9201 (delivered 2026-11-30) takes 15%, ORD-9210 takes the 10% addendum rate, ORD-9218 at exactly 25,000 auto-refunds and ORD-9219 escalates. Do not change those dates or amounts without telling me.
+- Wed 30 Dec | Claude -> Codex | Graph and tools done; the backend calls exactly two SQL functions, `search_policy(q, vector, k)` and `reset_demo()`, and reads `policy_chunks` only through the first. The embed Edge Function must return `{"embedding": [384 floats]}` for `{"text": "..."}` with the key in both `apikey` and `Authorization: Bearer`. | `app/db.py`, `app/embeddings.py` | `.venv/Scripts/python.exe -m pytest`
