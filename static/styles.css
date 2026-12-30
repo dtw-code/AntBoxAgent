@@ -23,6 +23,7 @@ body {
   /* The page is exactly one screen tall; only the log scrolls. Measuring the
      bar in CSS was wrong — its height moves with the font. */
   height: 100vh;
+  height: 100dvh;   /* phones: vh counts the browser chrome in, dvh does not */
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -131,7 +132,9 @@ details.trace .io-value { word-break: break-word; line-height: 1.45; }
   background: var(--panel-2); border: 1px solid var(--line); color: var(--muted);
   padding: 5px 11px; border-radius: 999px; font-size: 12.5px; cursor: pointer;
 }
-.preset:hover { border-color: var(--accent); color: var(--text); }
+@media (hover: hover) {
+  .preset:hover { border-color: var(--accent); color: var(--text); }
+}
 
 /* --- composer --- */
 .composer {
@@ -144,15 +147,17 @@ details.trace .io-value { word-break: break-word; line-height: 1.45; }
 }
 .composer input:focus { outline: none; border-color: var(--accent); }
 .composer-note {
-  max-width: 760px; margin: 8px auto 14px; padding: 0 20px;
-  font-size: 12px; text-align: center;
+  max-width: 760px; padding: 0 20px; font-size: 12px; text-align: center;
+  margin: 8px auto calc(14px + env(safe-area-inset-bottom, 0px));
 }
 
 button {
   font: inherit; cursor: pointer; border-radius: 8px; padding: 9px 15px;
   border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
 }
-button:hover:not(:disabled) { border-color: var(--accent); }
+@media (hover: hover) {
+  button:hover:not(:disabled) { border-color: var(--accent); }
+}
 button:disabled { opacity: .5; cursor: not-allowed; }
 button.primary, #send { background: var(--accent); color: #0b1220;
   border-color: var(--accent); font-weight: 600; }
@@ -165,7 +170,7 @@ button.small { padding: 5px 11px; font-size: 13px; }
 }
 .drawer {
   position: fixed; top: 0; right: 0; z-index: 9;
-  width: min(560px, 100vw); height: 100vh;
+  width: min(560px, 100vw); height: 100vh; height: 100dvh;
   background: var(--panel); border-left: 1px solid var(--line);
   display: flex; flex-direction: column; min-height: 0;
   transform: translateX(100%);
@@ -211,7 +216,7 @@ th { position: sticky; top: 0; background: var(--panel);
   text-transform: uppercase; letter-spacing: 0.05em; }
 td.num { font-family: var(--mono); text-align: right; }
 td.wrap { white-space: normal; min-width: 260px; line-height: 1.4; }
-tbody tr:hover { background: var(--panel-2); }
+@media (hover: hover) { tbody tr:hover { background: var(--panel-2); } }
 .pill { padding: 1px 7px; border-radius: 999px; font-size: 11px;
   background: var(--panel-2); border: 1px solid var(--line); }
 .pill.yes { color: var(--good); border-color: rgba(74,222,128,.35); }
@@ -228,6 +233,7 @@ dialog {
   border: 1px solid var(--line); border-radius: var(--radius);
   background: var(--panel); color: var(--text); padding: 0;
   max-width: 440px; width: calc(100% - 32px);
+  max-height: 88dvh; overflow-y: auto;
 }
 dialog::backdrop { background: rgba(0,0,0,.6); }
 .approval { padding: 20px; margin: 0; }
@@ -250,3 +256,71 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
   border: 2px solid var(--line); border-top-color: var(--accent);
   border-radius: 50%; animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* --- smaller screens -------------------------------------------------
+   Two widths, and one rule about fingers. Tablet only tightens spacing:
+   the layout is a single column already, so nothing has to move. Phone
+   also drops the header's secondary text, which is the first thing to
+   crowd the buttons, and gives the drawer the whole screen. */
+
+/* Tablet and small laptops. */
+@media (max-width: 900px) {
+  .bar { padding: 10px 14px; }
+  .log { padding: 20px 14px 8px; }
+  .composer { padding: 12px 14px 0; }
+  .composer-note { padding: 0 14px; }
+  .welcome h2 { font-size: 23px; }
+  /* Leave a strip of the conversation visible, so the drawer reads as a
+     layer over the chat rather than a different page. */
+  .drawer { width: min(560px, 92vw); }
+}
+
+/* Phones. */
+@media (max-width: 620px) {
+  .bar { padding: 9px 12px; gap: 8px; }
+  .brand { gap: 8px; }
+  .brand .sub { display: none; }   /* the title already says it */
+  #thread { display: none; }       /* debugging detail, not for a phone */
+  .bar-right { gap: 6px; }
+  .bar-right button { padding: 8px 11px; font-size: 13px; }
+
+  .log { padding: 16px 12px 4px; gap: 14px; }
+  .bubble { max-width: 100%; }
+
+  .welcome { padding: 4px 0 16px; }
+  .welcome h2 { font-size: 21px; }
+  .welcome p { font-size: 13.5px; margin-bottom: 16px; }
+  .suggestions { gap: 6px; }
+
+  .composer { padding: 10px 12px 0; gap: 6px; }
+  /* Under 16px, iOS zooms the whole page in when the field takes focus
+     and never zooms back out. */
+  .composer input { font-size: 16px; padding: 11px 12px; }
+  .composer-note { font-size: 11.5px; margin-top: 6px; }
+
+  .drawer { width: 100vw; border-left: none; }
+  .drawer-controls, .metrics { padding: 10px 12px; }
+  .metrics { gap: 12px 16px; }
+  /* More tabs than fit: let them slide rather than wrap into two rows. */
+  .tabs { padding: 8px 12px; overflow-x: auto; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { flex: none; }
+  th, td { padding: 7px 8px; }
+  .panel-head, .empty { padding-inline: 12px; }
+}
+
+/* Narrow phones: stacked buttons beat two cramped ones side by side. */
+@media (max-width: 420px) {
+  .approval { padding: 16px; }
+  .approval menu { flex-direction: column; gap: 8px; }
+  .approval menu button { width: 100%; }
+}
+
+/* Fingers, whatever the width. Pointer size, not screen size, is what
+   decides how big a target has to be. */
+@media (pointer: coarse) {
+  .bar-right button, #send, .approval menu button { min-height: 42px; }
+  .preset, .tab, button.small { min-height: 34px; }
+  .toggle input { width: 18px; height: 18px; }
+  details.trace summary { padding: 4px 0; }
+}
