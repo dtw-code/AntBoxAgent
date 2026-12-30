@@ -10,7 +10,9 @@
 - Two real bugs found live and fixed: the proposal breakdown did not add up on screen, and a policy question took 46s. Both in `FAILURES.md`.
 - UI now has New chat (fresh thread, ledger untouched) beside Reset demo. Verified live in a browser: new thread forgets, old thread remembers, reset restores.
 - Two more fixes from using it by hand: an unclear message naming an order now asks instead of escalating, and the ledger no longer shows stale rows for a moment after a reset.
-- Next: Render deploy, then the 35-case expansion. 109 unit tests, 15/15 evals.
+- `request_metrics` truncated so p50/p95 will reflect the fixed latency. It is empty now and fills on first use.
+- OpenRouter free daily allowance is exhausted (`limit_remaining: 0`). Resets at 00:00 UTC, which is 05:30 IST. Adding credit is the safe option before the demo.
+- Next: Render deploy, then the 35-case expansion. 113 unit tests, 15/15 evals.
 
 ## Codex
 - Updated `reset_demo()` locally and live via MCP migration `preserve_metrics_on_demo_reset` to retain `request_metrics`. Verified two consecutive resets restore all four seed tables, clear actions/escalations, and preserve metrics and policies. Metrics was initially empty, so verification used a temporary row and rolled back all test data changes.

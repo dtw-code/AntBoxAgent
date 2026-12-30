@@ -282,3 +282,28 @@ def test_a_new_thread_leaves_the_ledger_alone() -> None:
     client.post("/chat", json={"message": "hello again"})
     assert len(backend.refunds) == 1, "starting a new chat must not undo a refund"
     assert len(client.get("/data").json()["refunds"]) == 1
+
+
+# --- the model being unreachable --------------------------------------------
+def test_a_rate_limited_model_gives_an_answer_not_a_500() -> None:
+    """A 429 from OpenRouter must not reach the customer as a stack trace."""
+    import httpx
+
+    class RateLimited:
+        def complete(self, system: str, user: str):
+            response = httpx.Response(429, request=httpx.Request("POST", "https://x"))
+            raise httpx.HTTPStatusError("429", request=response.request,
+                                        response=response)
+
+    backend = FakeBackend(dict(ORDERS), SECTIONS)
+    box = Container(backend=backend, embedder=FakeEmbedder(), llm=RateLimited(),
+                    refund_service=ChaosRefundService(enabled=False), as_of=AS_OF)
+    client = TestClient(create_app(box))
+
+    response = client.post("/chat", json={"message": "refund ORD-9001"})
+    assert response.status_code == 200
+    body = response.json()
+    assert "trouble reaching" in body["reply"]
+    assert "try again" in body["reply"]
+    assert backend.refunds == {}
+    assert backend.escalations and "429" in backend.escalations[0][1]

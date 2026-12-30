@@ -87,3 +87,46 @@ def test_usage_adds_up_and_estimates_a_cost() -> None:
     assert usage.calls == 1
     assert usage.tokens_in > 0
     assert usage.estimated_cost_usd >= 0
+
+
+# --- the model being unreachable --------------------------------------------
+def _raising_llm(exc: Exception):
+    class Unreachable:
+        calls = 0
+
+        def complete(self, system: str, user: str):
+            Unreachable.calls += 1
+            raise exc
+
+    return Unreachable()
+
+
+def test_a_rate_limit_is_not_retried() -> None:
+    """Retrying a 429 spends quota we have just been told we do not have."""
+    import httpx
+
+    from app.llm import ModelUnavailable
+
+    response = httpx.Response(429, request=httpx.Request("POST", "https://x"))
+    llm = _raising_llm(httpx.HTTPStatusError("429", request=response.request,
+                                             response=response))
+    with pytest.raises(ModelUnavailable) as caught:
+        understand(llm, "refund ORD-9001", Usage())
+    assert "429" in str(caught.value)
+    assert type(llm).calls == 1, "a rate limit must not be retried"
+
+
+def test_a_network_failure_is_reported_as_unavailable() -> None:
+    import httpx
+
+    from app.llm import ModelUnavailable
+
+    llm = _raising_llm(httpx.ConnectError("no route to host"))
+    with pytest.raises(ModelUnavailable):
+        understand(llm, "hello", Usage())
+
+
+def test_unavailable_is_caught_by_existing_handling() -> None:
+    from app.llm import ModelOutputError, ModelUnavailable
+
+    assert issubclass(ModelUnavailable, ModelOutputError)

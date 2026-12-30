@@ -25,7 +25,7 @@ from app import config
 from app.backend import Backend
 from app.embeddings import Embedder
 from app.llm import LLM, Usage, active_usage, answer_from_chunks, understand, verify_citations
-from app.llm import ModelOutputError
+from app.llm import ModelOutputError, ModelUnavailable
 from app.models import Eligibility, PolicyChunk
 from app.tools import check_eligibility, escalate, lookup_order, propose_action, retrieve_policy
 
@@ -44,6 +44,8 @@ class State(TypedDict, total=False):
     reply: str
     trace: Annotated[list[dict[str, Any]], operator.add]
     notes_warning: str
+    service_error: str
+    """Set when the model could not be reached, so we say so plainly."""
     awaiting: str | None
     """What the previous turn asked the customer for, so a bare answer is understood."""
     order_id_in_message: bool
@@ -82,6 +84,7 @@ def _fresh_turn() -> dict[str, Any]:
         "pending_action_id": None,
         "reply": "",
         "notes_warning": "",
+        "service_error": "",
     }
 
 
@@ -96,12 +99,15 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
         try:
             parsed = understand(deps.llm, message, usage())
         except ModelOutputError as exc:
+            unavailable = isinstance(exc, ModelUnavailable)
             return {
                 **_fresh_turn(),
                 "intent": "other",
                 "order_id": None,
                 "order_id_in_message": False,
-                "trace": [_step("understand", ok=False, error=str(exc))],
+                "service_error": str(exc) if unavailable else "",
+                "trace": [_step("understand", ok=False, error=str(exc),
+                                unavailable=unavailable)],
             }
         # An order ID carried from an earlier turn still counts (memory).
         order_id = parsed.order_id or state.get("order_id")
@@ -308,16 +314,26 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
 
     def escalate_node(state: State) -> dict[str, Any]:
         verdict = state.get("eligibility") or {}
-        reason = verdict.get("reason") or "the request needs a person"
+        outage = state.get("service_error")
+        reason = outage or verdict.get("reason") or "the request needs a person"
         # Attach the order only if this message was actually judged against it.
         order_id = state.get("order_id") if state.get("eligibility") else None
         escalate(deps.backend, order_id, reason)
-        return {
-            "reply": (
+        if outage:
+            # Not the customer's fault and not a policy decision: say so.
+            reply = (
+                "I am having trouble reaching the system that reads your message, "
+                "so I would rather not guess at what you need. A colleague has been "
+                "asked to pick this up. Please do try again in a few minutes."
+            )
+        else:
+            reply = (
                 "I am not able to settle this one myself, so I have passed it to a "
                 f"colleague. Reason: {reason}"
-            ),
-            "trace": [_step("escalate", reason=reason)],
+            )
+        return {
+            "reply": reply,
+            "trace": [_step("escalate", reason=reason, service_outage=bool(outage))],
         }
 
     def unanswerable_node(state: State) -> dict[str, Any]:

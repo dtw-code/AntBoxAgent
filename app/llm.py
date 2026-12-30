@@ -118,6 +118,14 @@ class ModelOutputError(Exception):
     """The model did not produce usable JSON after a retry."""
 
 
+class ModelUnavailable(ModelOutputError):
+    """The model could not be reached at all: rate limit, timeout, outage.
+
+    A subclass so existing handling still catches it, but the graph can tell
+    a customer "the service is busy" rather than "I do not know".
+    """
+
+
 def _parse_json(text: str) -> dict:
     text = text.strip()
     if text.startswith("```"):
@@ -140,6 +148,14 @@ def _call_validated(llm: LLM, system: str, user: str, model: type[BaseModel], us
             result = llm.complete(system, prompt)
             usage.add(result)
             return model.model_validate(_parse_json(result.text))
+        except httpx.HTTPStatusError as exc:
+            # A rate limit or an outage. Retrying now would spend quota we do
+            # not have and cannot help, so stop and let the caller say so.
+            raise ModelUnavailable(
+                f"the model returned HTTP {exc.response.status_code}"
+            ) from exc
+        except httpx.RequestError as exc:
+            raise ModelUnavailable(f"the model could not be reached: {exc}") from exc
         except (ValueError, ValidationError, json.JSONDecodeError) as exc:
             last = exc
     raise ModelOutputError(str(last))

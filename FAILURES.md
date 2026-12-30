@@ -200,3 +200,36 @@ of it. `order_id_in_message` in the graph state.
 **Lesson:** a green suite said nothing about the first thing a real user
 would type, because the fixture was written by someone who already knew the
 answer. Five minutes of using it found what 98 tests did not.
+
+---
+
+## 7. A rate limit reached the customer as a 500
+
+**Found:** Wed 30 Dec, while re-recording latency figures. OpenRouter's free
+daily request allowance ran out mid-run.
+
+**What was wrong:** `httpx`'s `raise_for_status()` turned the 429 into an
+exception that nothing caught. It travelled up through the graph node, out of
+`/chat`, and became an HTTP 500 with a stack trace. Every careful thing the
+agent does — propose rather than pay, admit ignorance, flag injected text —
+was irrelevant, because the request never finished. Anyone demonstrating this
+after the daily allowance ran out would have shown a crash.
+
+**A second fault in the same place:** `_call_validated` retries once. On a 429
+that retry fired immediately, spending another request against an allowance
+that had just been refused, and failing for the same reason.
+
+**Fix:** `ModelUnavailable`, a subclass of `ModelOutputError` so existing
+handling still catches it, raised for any HTTP or transport error and
+deliberately *not* retried. The graph now distinguishes "I could not reach the
+model" from "I do not know", and says so: *"I am having trouble reaching the
+system that reads your message... please do try again in a few minutes."* The
+escalation records the status code. `app/llm.py`, `app/graph.py:escalate_node`.
+
+**Why no test caught it:** every fake model in the suite either answered or
+returned bad JSON. None of them failed to answer at all. There are now three
+tests for that, including one asserting `/chat` returns 200 rather than 500.
+
+**Lesson:** the suite covered the model being wrong and never covered the
+model being absent. Outages are not an edge case for a free tier; they are
+Thursday.
