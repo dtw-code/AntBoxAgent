@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 860" width="1180" height="860" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#94A3B8"/>
+    </marker>
+    <marker id="arrowDark" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#B45309"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1180" height="860" fill="#FFFFFF"/>
+
+  <text x="36" y="44" font-size="23" font-weight="700" fill="#0F172A">How a message flows through OpsLedger</text>
+  <text x="36" y="70" font-size="14" fill="#64748B">The model reads intent and words the reply. Every amount, every eligibility decision and every refund comes from code.</text>
+
+  <!-- ============ PANEL A : CHAT ============ -->
+  <rect x="24" y="90" width="1132" height="456" rx="14" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="44" y="118" font-size="12" font-weight="700" fill="#64748B" letter-spacing="1.2">CHAT &#183; THE AGENT CAN ONLY EVER PROPOSE</text>
+
+  <!-- start -->
+  <rect x="44" y="286" width="150" height="56" rx="9" fill="#F1F5F9" stroke="#64748B" stroke-width="1.5"/>
+  <text x="119" y="311" font-size="13" font-weight="600" fill="#1E293B" text-anchor="middle">Message from</text>
+  <text x="119" y="328" font-size="13" font-weight="600" fill="#1E293B" text-anchor="middle">the customer</text>
+
+  <!-- understand -->
+  <rect x="244" y="286" width="160" height="56" rx="9" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.5"/>
+  <text x="324" y="310" font-size="13" font-weight="700" fill="#4C1D95" text-anchor="middle">Read the intent</text>
+  <text x="324" y="328" font-size="11" fill="#6D28D9" text-anchor="middle">of this message</text>
+  <text x="244" y="364" font-size="11" font-style="italic" fill="#64748B">the order ID is found by regex, in code</text>
+
+  <path d="M194 314 H244" stroke="#94A3B8" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+
+  <!-- branch elbows -->
+  <path d="M404 314 H424 V154 H454" stroke="#94A3B8" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+  <path d="M404 314 H424 V234 H454" stroke="#94A3B8" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+  <path d="M404 314 H454" stroke="#94A3B8" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+  <path d="M404 314 H424 V410 H454" stroke="#94A3B8" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+  <path d="M404 314 H424 V490 H454" stroke="#94A3B8" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+
+  <!-- row 1 : policy question -->
+  <rect x="454" y="126" width="180" height="56" rx="9" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="466" y="146" font-size="10" font-weight="700" fill="#047857" letter-spacing="0.8">POLICY QUESTION</text>
+  <text x="466" y="167" font-size="13" fill="#064E3B">Search the documents</text>
+
+  <rect x="674" y="126" width="170" height="56" rx="9" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.5"/>
+  <text x="686" y="148" font-size="13" font-weight="600" fill="#4C1D95">Word the answer</text>
+  <text x="686" y="166" font-size="11" fill="#6D28D9">from those sections only</text>
+
+  <rect x="884" y="126" width="230" height="56" rx="9" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="896" y="148" font-size="13" font-weight="600" fill="#064E3B">Check every citation</text>
+  <text x="896" y="166" font-size="11" fill="#047857">a section we did not retrieve voids it</text>
+
+  <path d="M634 154 H674" stroke="#94A3B8" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+  <path d="M844 154 H884" stroke="#94A3B8" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+
+  <!-- row 2 : refund request -->
+  <rect x="454" y="206" width="180" height="56" rx="9" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="466" y="226" font-size="10" font-weight="700" fill="#047857" letter-spacing="0.8">REFUND REQUEST</text>
+  <text x="466" y="247" font-size="13" fill="#064E3B">Look the order up</text>
+
+  <rect x="674" y="206" width="170" height="56" rx="9" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="686" y="228" font-size="13" font-weight="600" fill="#064E3B">Apply the 10 rules</text>
+  <text x="686" y="246" font-size="11" fill="#047857">plain Python, no model</text>
+
+  <rect x="884" y="206" width="230" height="56" rx="9" fill="#FEF3C7" stroke="#D97706" stroke-width="1.5"/>
+  <text x="896" y="228" font-size="13" font-weight="600" fill="#92400E">Propose, for a human</text>
+  <text x="896" y="246" font-size="11" fill="#B45309">nothing has moved yet</text>
+
+  <path d="M634 234 H674" stroke="#94A3B8" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+  <path d="M844 234 H884" stroke="#94A3B8" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+
+  <!-- notes stripped callout -->
+  <text x="466" y="277" font-size="11" font-style="italic" fill="#64748B">customer_notes is read here by code, flagged, and never passed to the model</text>
+
+  <!-- row 3 : refund, no ID -->
+  <rect x="454" y="286" width="180" height="56" rx="9" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="466" y="306" font-size="10" font-weight="700" fill="#047857" letter-spacing="0.8">REFUND, NO ID YET</text>
+  <text x="466" y="327" font-size="13" fill="#064E3B">Ask for the order ID</text>
+
+  <text x="466" y="360" font-size="11" font-style="italic" fill="#64748B">and remember that we asked: the next message holding an ORD-nnnn</text>
+  <text x="466" y="375" font-size="11" font-style="italic" fill="#64748B">is read as this refund continuing, by code, whatever the model says</text>
+
+  <!-- row 4 : unclear but order named -->
+  <rect x="454" y="382" width="180" height="56" rx="9" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="466" y="402" font-size="10" font-weight="700" fill="#047857" letter-spacing="0.8">UNCLEAR, ORDER NAMED</text>
+  <text x="466" y="423" font-size="13" fill="#064E3B">Ask what they want</text>
+
+  <text x="654" y="416" font-size="11" font-style="italic" fill="#64748B">named in this message, not merely remembered</text>
+
+  <!-- row 5 : unclear -->
+  <rect x="454" y="462" width="180" height="56" rx="9" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.5"/>
+  <text x="466" y="482" font-size="10" font-weight="700" fill="#B91C1C" letter-spacing="0.8">NOTHING TO GO ON</text>
+  <text x="466" y="503" font-size="13" fill="#991B1B">Hand it to a person</text>
+
+  <text x="654" y="496" font-size="11" font-style="italic" fill="#64748B">the same path an unanswerable question takes: no guessing</text>
+
+  <!-- reply footer -->
+  <text x="884" y="300" font-size="12" font-weight="600" fill="#334155">Every path ends in a reply.</text>
+  <text x="884" y="318" font-size="12" fill="#64748B">None of them moves money.</text>
+  <text x="884" y="340" font-size="11" fill="#64748B">The reply carries its trace,</text>
+  <text x="884" y="355" font-size="11" fill="#64748B">tokens, latency and cost.</text>
+
+  <!-- ============ PANEL B : APPROVAL ============ -->
+  <rect x="24" y="570" width="1132" height="240" rx="14" fill="#FFFBEB" stroke="#FDE68A"/>
+  <text x="44" y="598" font-size="12" font-weight="700" fill="#B45309" letter-spacing="1.2">APPROVAL &#183; THE ONLY PATH THAT MOVES MONEY</text>
+
+  <rect x="44" y="628" width="170" height="74" rx="9" fill="#FEF3C7" stroke="#D97706" stroke-width="1.5"/>
+  <text x="129" y="658" font-size="13" font-weight="700" fill="#92400E" text-anchor="middle">A human clicks</text>
+  <text x="129" y="676" font-size="13" font-weight="700" fill="#92400E" text-anchor="middle">Approve</text>
+
+  <rect x="264" y="628" width="290" height="74" rx="9" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="280" y="652" font-size="13" font-weight="600" fill="#064E3B">Send it to the refund service</text>
+  <text x="280" y="671" font-size="11" fill="#047857">up to 3 tries, 0.2s / 0.5s / 1.0s apart,</text>
+  <text x="280" y="687" font-size="11" fill="#047857">the same idempotency key every time</text>
+
+  <path d="M214 665 H264" stroke="#B45309" stroke-width="1.6" fill="none" marker-end="url(#arrowDark)"/>
+
+  <rect x="604" y="604" width="270" height="64" rx="9" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="618" y="628" font-size="13" font-weight="600" fill="#064E3B">Refunded, exactly once</text>
+  <text x="618" y="647" font-size="11" fill="#047857">a second approval is refused, 409</text>
+
+  <rect x="604" y="684" width="270" height="64" rx="9" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.5"/>
+  <text x="618" y="708" font-size="13" font-weight="600" fill="#991B1B">Nothing charged</text>
+  <text x="618" y="727" font-size="11" fill="#B91C1C">shipment put back, a person is told</text>
+
+  <path d="M554 665 H578 V636 H604" stroke="#B45309" stroke-width="1.6" fill="none" marker-end="url(#arrowDark)"/>
+  <path d="M554 665 H578 V716 H604" stroke="#B45309" stroke-width="1.6" fill="none" marker-end="url(#arrowDark)"/>
+
+  <rect x="904" y="628" width="212" height="74" rx="9" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="918" y="651" font-size="12" font-weight="700" fill="#334155">Chaos Mode</text>
+  <text x="918" y="669" font-size="11" fill="#64748B">ORD-9001 fails twice, then works.</text>
+  <text x="918" y="685" font-size="11" fill="#64748B">ORD-9002 never answers at all.</text>
+
+  <!-- ============ LEGEND ============ -->
+  <rect x="36" y="828" width="14" height="14" rx="3" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.5"/>
+  <text x="58" y="840" font-size="12" fill="#475569">the model, and only here</text>
+
+  <rect x="226" y="828" width="14" height="14" rx="3" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="248" y="840" font-size="12" fill="#475569">plain code, fully tested</text>
+
+  <rect x="414" y="828" width="14" height="14" rx="3" fill="#FEF3C7" stroke="#D97706" stroke-width="1.5"/>
+  <text x="436" y="840" font-size="12" fill="#475569">waits for a person</text>
+
+  <rect x="578" y="828" width="14" height="14" rx="3" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.5"/>
+  <text x="600" y="840" font-size="12" fill="#475569">stops, and tells someone</text>
+</svg>

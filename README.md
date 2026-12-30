@@ -140,15 +140,17 @@ python -m evals.run --case addendum-does-not-reach-back
 
 ## How it is built
 
-```
-          understand
-              |-- policy_question -> retrieve -> answer -> compose
-              |                                    \-- no citations -> escalate
-              |-- refund_request, no ID ---------------------> ask_for_order
-              |-- refund_request ---> lookup -> eligibility -+-> propose -> compose
-              |                          \-- not found -> compose
-              \-- other --------------------------------------> escalate
-```
+![How a message flows through OpsLedger: the model reads intent and words the reply, while retrieval, the ten refund rules, the approval step and the refund executor all run in plain code](docs/flow.svg)
+
+Read it in two halves. **Everything above the yellow band happens in the
+chat, and none of it can move money** — the most a refund request produces is
+a proposal waiting for a person. **The yellow band is the only path that
+pays**, and a human has to click to start it.
+
+The purple boxes are the only two places the model is used: reading what a
+message is asking for, and wording an answer out of sections it was handed.
+Green is plain Python with tests behind it. Everything that decides an amount,
+an eligibility or a refund is green.
 
 One LangGraph graph. No multi-agent, no open-ended loop, no tool the model can
 call to move money. The two model calls are narrow: classify an intent, and
@@ -253,7 +255,66 @@ with those six variables set in the dashboard.
 
 ## Post-mortem
 
-<!-- TODO: write this section yourself before submitting. -->
+### Problem 1: the agent forgot it had asked a question
+
+On the first run of the eval suite, 14 of 15 cases passed. The failure was
+this:
+
+> **Agent:** "What is the order ID?"
+> **Customer:** "it is ORD-9209."
+
+The agent handed it to a human instead of looking the order up.
+
+It judged every message on its own, with no record of what it had just said.
+On its own, "it is ORD-9209" is barely a sentence, let alone a refund
+request, so the agent couldn't tell what was wanted and escalated, which is
+what it was built to do with anything it can't place. I checked against the
+live model afterwards and it classified that reply as `other` too. The
+information was not in the message, so the model had nothing to go on.
+
+I didn't fix it by feeding the model more of the conversation. Instead, when
+the agent asks for an order ID it now records that it is waiting for one. On
+the next message a regex in code pulls out any `ORD-` number, which it
+already did; the ID was never the model's to decide. If there is an ID and
+the agent is waiting, the code sets the intent to `refund_request` and throws
+away whatever intent the model returned. The decision comes down to two
+facts, was I waiting and is there an ID here, neither of which needs
+judgement.
+
+### Problem 2: one fix broke another
+
+The agent used to escalate "I have a problem with ORD-9001" to a human.
+That's about the most ordinary way a support conversation starts, so spending
+a colleague on it is a waste. I changed it to ask the customer what they
+wanted instead.
+
+That worked, and it broke a unit test that had been passing. The agent
+remembers which order a conversation is about, so "refund it" still works two
+turns after you gave the ID. But the rule I wrote was "if I can't tell what
+they want, but I have an order number, ask them what they'd like to do", and
+"I have an order number" was true from memory. Once any order had come up it
+stayed true for the rest of the conversation.
+
+So after a refund had been proposed for ORD-9209, an unrelated message (the
+test asks about the meaning of life) came back as "I can see ORD-9209. What
+would you like to do about it?", offering help with an order the customer
+hadn't brought up.
+
+The fix was to split one fact into two: the order the conversation is about,
+which is still remembered, and whether an order number appears in the text of
+the message in front of me, which is recomputed every turn. The
+ask-what-you-want rule checks the second one. If the order is only
+remembered, an unclear message is still unclear and goes to a human. The eval
+`an-off-topic-turn-does-not-drag-the-order-in` was added afterwards to hold
+that shape in place.
+
+### What the suite did not tell me
+
+The offline stub classifier is more generous than the live model, so failure
+6 in [`FAILURES.md`](FAILURES.md) only appeared when I used the real thing by
+hand, with every test and eval green at the time. A green suite tells me the
+boundaries sit where I put them. It does not tell me what happens to the
+first sentence a real customer types.
 
 ---
 
