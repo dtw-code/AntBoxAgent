@@ -296,6 +296,18 @@ async function refresh() {
   }
 }
 
+/* Clearing the page is not enough: dropping threadId is what makes the next
+   message start a new thread, so nothing carries over from the last one. */
+async function startNewChat(note) {
+  threadId = null;
+  log.textContent = "";
+  $("thread").textContent = "";
+  $("message").value = "";
+  addMessage("note", note);
+  // Awaited: after a reset the ledger must not show the old rows, even briefly.
+  await refresh();
+}
+
 /* --- wiring --------------------------------------------------------- */
 function init() {
   for (const [label, text] of PRESETS) {
@@ -320,13 +332,15 @@ function init() {
     };
   }
 
+  $("new-chat").onclick = () => {
+    // A fresh thread only. The ledger and the demo data are left as they are.
+    void startNewChat("New conversation. The agent has forgotten the previous one; "
+                 + "the ledger is unchanged.");
+  };
+
   $("reset").onclick = async () => {
     await api("/reset", { method: "POST" });
-    log.textContent = "";
-    threadId = null;
-    $("thread").textContent = "";
-    addMessage("note", "Demo data restored and the conversation cleared.");
-    refresh();
+    await startNewChat("Demo data restored and the conversation cleared.");
   };
 
   addMessage("note",

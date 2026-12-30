@@ -8,7 +8,9 @@
 - Checkpoint 3 done: `evals/` with 15 cases, 5 groups, 15/15 offline. 96 unit tests pass. One real bug found by the evals and logged in `FAILURES.md`.
 - Live run done against project `motlldwhcdrnmnxbokvi`: database, `embed`, `search_policy`, OpenRouter and all six endpoints work end to end. Chaos orders behave; refunds, escalations and metrics are written.
 - Two real bugs found live and fixed: the proposal breakdown did not add up on screen, and a policy question took 46s. Both in `FAILURES.md`.
-- Next: Render deploy, then the 35-case expansion. 98 unit tests, 15/15 evals.
+- UI now has New chat (fresh thread, ledger untouched) beside Reset demo. Verified live in a browser: new thread forgets, old thread remembers, reset restores.
+- Two more fixes from using it by hand: an unclear message naming an order now asks instead of escalating, and the ledger no longer shows stale rows for a moment after a reset.
+- Next: Render deploy, then the 35-case expansion. 109 unit tests, 15/15 evals.
 
 ## Codex
 - Updated `reset_demo()` locally and live via MCP migration `preserve_metrics_on_demo_reset` to retain `request_metrics`. Verified two consecutive resets restore all four seed tables, clear actions/escalations, and preserve metrics and policies. Metrics was initially empty, so verification used a temporary row and rolled back all test data changes.

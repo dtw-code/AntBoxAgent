@@ -138,7 +138,11 @@ class PostgresBackend:
                   (thread_id, order_id, amount, breakdown, idempotency_key)
                 values (%s, %s, %s, %s, %s)
                 on conflict (idempotency_key) do update
-                  set thread_id = excluded.thread_id
+                  set thread_id = excluded.thread_id,
+                      -- A cancelled proposal can be asked for again. Executed,
+                      -- executing and escalated ones stay as they are.
+                      status = case when pending_actions.status = 'rejected'
+                                    then 'pending' else pending_actions.status end
                 returning *
                 """,
                 (thread_id, order_id, amount, json.dumps(breakdown), idempotency_key),

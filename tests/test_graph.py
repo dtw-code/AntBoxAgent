@@ -234,9 +234,9 @@ def test_the_override_only_applies_right_after_we_asked() -> None:
     order = snapshot(order_id="ORD-9209", days=14, amount="649.95")
     app, backend, _ = make({"ORD-9209": order}, replies=[understood("other")])
     state = run_turn(app, "cold", "my neighbour mentioned ORD-9209 yesterday")
-    assert state["intent"] == "other"
-    assert state.get("pending_action_id") is None
-    assert backend.escalations
+    assert state["intent"] == "other", "the override must not reclassify this"
+    assert state.get("pending_action_id") is None, "nothing may be proposed"
+    assert "What would you like to do" in state["reply"]
 
 
 def test_the_proposal_text_is_arithmetically_consistent() -> None:
@@ -252,3 +252,92 @@ def test_the_proposal_text_is_arithmetically_consistent() -> None:
     total = Decimal(re.search(r"Total: INR ([\d.]+)", reply).group(1))
     assert item == Decimal("1199.00")
     assert item - fee == total
+
+
+# --- nothing from an earlier turn leaks into the next one --------------------
+def test_an_off_topic_message_after_a_proposal_carries_nothing_over() -> None:
+    order = snapshot(order_id="ORD-9209", days=14, amount="649.95")
+    app, backend, _ = make(
+        {"ORD-9209": order},
+        replies=[understood("refund_request"), understood("other")],
+    )
+    run_turn(app, "leak", "Please refund ORD-9209")
+    state = run_turn(app, "leak", "tell me about the meaning of life and death")
+
+    assert state.get("eligibility") is None
+    assert state.get("pending_action_id") is None, "no approve button"
+    assert "ORD-9209" not in state["reply"]
+    assert [order_id for order_id, _ in backend.escalations] == [None]
+    assert [s["step"] for s in state["trace"]] == ["understand", "escalate", "compose"]
+
+
+def test_the_order_id_is_still_remembered_for_a_follow_up() -> None:
+    order = snapshot(order_id="ORD-9209", days=14, amount="649.95")
+    app, _, _ = make(
+        {"ORD-9209": order},
+        replies=[understood("refund_request"), understood("other"),
+                 understood("refund_request")],
+    )
+    run_turn(app, "memory", "Please refund ORD-9209")
+    run_turn(app, "memory", "hmm")
+    state = run_turn(app, "memory", "go on, refund it")
+    assert state["order_id"] == "ORD-9209"
+    assert state["pending_action_id"]
+
+
+def test_asking_again_after_cancel_gives_an_approvable_proposal() -> None:
+    order = snapshot(order_id="ORD-9209", days=14, amount="649.95")
+    app, backend, _ = make(
+        {"ORD-9209": order},
+        replies=[understood("refund_request"), understood("refund_request")],
+    )
+    first = run_turn(app, "again", "refund ORD-9209")
+    backend.set_action_status(first["pending_action_id"], "rejected")  # Cancel
+    second = run_turn(app, "again", "refund ORD-9209")
+    assert backend.actions[second["pending_action_id"]].status == "pending"
+
+
+@pytest.mark.parametrize("status", ["escalated", "executing", "executed"])
+def test_no_approve_button_for_a_proposal_that_cannot_be_approved(status) -> None:
+    order = snapshot(order_id="ORD-9002", days=5, amount="850")
+    app, backend, _ = make(
+        {"ORD-9002": order},
+        replies=[understood("refund_request"), understood("refund_request")],
+    )
+    first = run_turn(app, "held", "refund ORD-9002")
+    backend.set_action_status(first["pending_action_id"], status)
+    second = run_turn(app, "held", "refund ORD-9002")
+
+    assert second["pending_action_id"] is None
+    assert "Approve it" not in second["reply"]
+    assert second["eligibility"]["outcome"] != "refund", "no REFUND badge"
+    assert backend.escalations == [], "not escalated a second time"
+
+
+def test_an_unclear_message_naming_an_order_asks_rather_than_escalating() -> None:
+    """"I have a problem with ORD-9001" should not spend a colleague's time."""
+    order = snapshot(order_id="ORD-9001", days=5, amount="850")
+    app, backend, _ = make({"ORD-9001": order}, replies=[understood("other")])
+    state = run_turn(app, "unclear", "I have a problem with ORD-9001")
+
+    assert "What would you like to do" in state["reply"]
+    assert "ORD-9001" in state["reply"]
+    assert backend.escalations == [], "asking is cheaper than escalating"
+    assert state.get("pending_action_id") is None
+
+
+def test_an_unclear_message_with_no_order_still_escalates() -> None:
+    app, backend, _ = make({}, replies=[understood("other")])
+    state = run_turn(app, "nothing", "what is the weather tomorrow?")
+    assert backend.escalations
+    assert "colleague" in state["reply"]
+
+
+def test_clarifying_then_asking_for_a_refund_works() -> None:
+    order = snapshot(order_id="ORD-9001", days=5, amount="850")
+    app, _, _ = make({"ORD-9001": order},
+                     replies=[understood("other"), understood("refund_request")])
+    run_turn(app, "two-step", "I have a problem with ORD-9001")
+    second = run_turn(app, "two-step", "yes please, a refund")
+    assert second["order_id"] == "ORD-9001"
+    assert second["pending_action_id"]

@@ -42,7 +42,9 @@ class FakeBackend:
                               idempotency_key) -> PendingAction:
         for existing in self.actions.values():
             if existing.idempotency_key == idempotency_key:
-                return existing
+                if existing.status == "rejected":
+                    self.set_action_status(existing.id, "pending")
+                return self.actions[existing.id]
         action = PendingAction(
             id=str(uuid.uuid4()), thread_id=thread_id, order_id=order_id,
             amount=amount, breakdown=json.loads(json.dumps(breakdown)),

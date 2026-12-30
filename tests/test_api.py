@@ -249,3 +249,36 @@ def test_reset_clears_the_chaos_counters() -> None:
     second = client.post("/chat", json={"message": "refund ORD-9001"}).json()
     body = client.post(f"/actions/{second['pending_action_id']}/approve").json()
     assert len(body["attempts"]) == 3, "ORD-9001 should fail twice again after a reset"
+
+
+# --- new conversations -------------------------------------------------------
+def test_a_new_thread_remembers_nothing_from_the_old_one() -> None:
+    """What "New chat" relies on: no thread_id means a clean slate."""
+    client, _, _ = build([understood("refund_request")] * 3)
+    first = client.post("/chat", json={"message": "about ORD-9001"}).json()
+    assert first["order_id"] == "ORD-9001"
+
+    # No thread_id: the server issues a new one, as the New chat button does.
+    fresh = client.post("/chat", json={"message": "refund it please"}).json()
+    assert fresh["thread_id"] != first["thread_id"]
+    assert fresh["order_id"] is None
+    assert fresh["pending_action_id"] is None
+    assert "order ID" in fresh["reply"]
+
+    # The original thread is untouched and still remembers.
+    again = client.post(
+        "/chat", json={"message": "refund it please", "thread_id": first["thread_id"]}
+    ).json()
+    assert again["order_id"] == "ORD-9001"
+
+
+def test_a_new_thread_leaves_the_ledger_alone() -> None:
+    """New chat is not Reset: approved refunds stay on the books."""
+    client, backend, _ = build([understood("refund_request")] * 2, chaos=False)
+    first = client.post("/chat", json={"message": "refund ORD-9001"}).json()
+    client.post(f"/actions/{first['pending_action_id']}/approve")
+    assert len(backend.refunds) == 1
+
+    client.post("/chat", json={"message": "hello again"})
+    assert len(backend.refunds) == 1, "starting a new chat must not undo a refund"
+    assert len(client.get("/data").json()["refunds"]) == 1

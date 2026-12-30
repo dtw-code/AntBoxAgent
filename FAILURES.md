@@ -148,3 +148,55 @@ It is the wrong lever: it truncates the output rather than preventing it.
 **Lesson:** the slow part was not the part I would have guessed, and one
 measurement replaced a day of guessing. Free models are free in money, not in
 time.
+
+## An off-topic message replayed the previous refund
+
+**Found by:** manual testing on the live setup, 30 Dec.
+
+**Symptom:** after `Please refund ORD-9209`, the message "tell me about the
+meaning of life and death" was badged REFUND, escalated ORD-9209 with the
+reason "can be refunded", and offered "Review and approve".
+
+**Cause:** the LangGraph checkpointer keeps the whole state between turns, and
+the verdict, proposal and notes warning were never cleared. The trace also
+grew with every message.
+
+**Fix:** `understand` clears the per-message fields; only `order_id` is
+remembered. `run_turn` returns this message's trace only, and an escalation
+names an order only if this message was judged against it.
+Two tests in `tests/test_graph.py`.
+
+---
+
+## 6. An opening line spent a colleague's time
+
+**Found:** Wed 30 Dec, driving the live UI by hand while checking the new
+"New chat" button. Not by a test — every test and eval was green.
+
+**What was wrong:** typing "I have a problem with ORD-9001", about the most
+ordinary way a support conversation starts, produced *"I am not able to settle
+this one myself, so I have passed it to a colleague."* and wrote an escalation
+row. The live model classified the message as `other`, which is defensible —
+it genuinely does not say what the customer wants — and the graph escalated
+everything it could not place.
+
+**Why the tests missed it:** the eval `id-remembered-across-turns` uses that
+exact sentence, and passes. The stub classifier is more generous than the real
+model, so the case was scripted as `refund_request` and the live `other` path
+was never exercised. The stub being kinder than reality is its own small
+lesson about offline evals.
+
+**Fix:** when a message names an order but the intent is unclear, the agent
+asks what the customer wants instead of escalating. Escalation is still what
+happens when there is nothing to go on. `app/graph.py:clarify_node`.
+
+**The fix was too broad at first,** and an existing test caught it: the order
+ID was being read from conversation memory, so an off-topic message *after* a
+proposal would drag the previous order into it ("I can see ORD-9209. What
+would you like to do about it?" in reply to a question about the meaning of
+life). The rule now applies only when the ID appears in the message in front
+of it. `order_id_in_message` in the graph state.
+
+**Lesson:** a green suite said nothing about the first thing a real user
+would type, because the fixture was written by someone who already knew the
+answer. Five minutes of using it found what 98 tests did not.

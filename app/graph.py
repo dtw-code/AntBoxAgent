@@ -46,6 +46,8 @@ class State(TypedDict, total=False):
     notes_warning: str
     awaiting: str | None
     """What the previous turn asked the customer for, so a bare answer is understood."""
+    order_id_in_message: bool
+    """Whether this turn's message named an order, as opposed to an earlier one."""
 
 
 @dataclass
@@ -70,6 +72,19 @@ def _last_user_message(state: State) -> str:
     return ""
 
 
+def _fresh_turn() -> dict[str, Any]:
+    """Results belong to one message. The checkpointer would otherwise carry the
+    last verdict and proposal into the next one. `order_id` is deliberately kept."""
+    return {
+        "order": None,
+        "chunks": [],
+        "eligibility": None,
+        "pending_action_id": None,
+        "reply": "",
+        "notes_warning": "",
+    }
+
+
 def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
     def usage() -> Usage:
         # Per request, so concurrent threads never share a token count.
@@ -82,8 +97,10 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
             parsed = understand(deps.llm, message, usage())
         except ModelOutputError as exc:
             return {
+                **_fresh_turn(),
                 "intent": "other",
                 "order_id": None,
+                "order_id_in_message": False,
                 "trace": [_step("understand", ok=False, error=str(exc))],
             }
         # An order ID carried from an earlier turn still counts (memory).
@@ -97,8 +114,10 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
             intent = "refund_request"
             answered_our_question = True
         return {
+            **_fresh_turn(),
             "intent": intent,
             "order_id": order_id,
+            "order_id_in_message": parsed.order_id is not None,
             "awaiting": None,
             "trace": [_step("understand", intent=intent, order_id=order_id,
                             answered_our_question=answered_our_question)],
@@ -163,6 +182,17 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
             "reply": draft.answer.strip() + cited,
             "trace": [_step("answer", answered=True, citations_ok=True,
                             citations=draft.citations)],
+        }
+
+    def clarify_node(state: State) -> dict[str, Any]:
+        """They named an order but not what they want. Ask, do not escalate."""
+        order_id = state.get("order_id")
+        return {
+            "reply": (
+                f"I can see {order_id}. What would you like to do about it? "
+                "I can look at a refund, or answer a question about our policy."
+            ),
+            "trace": [_step("clarify", order_id=order_id)],
         }
 
     def ask_for_order_node(state: State) -> dict[str, Any]:
@@ -230,6 +260,22 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
         assert snapshot is not None
         verdict = check_eligibility(snapshot, as_of=deps.as_of)
         action = propose_action(deps.backend, state["thread_id"], snapshot, verdict)
+        if action.status != "pending":
+            # The same order returns its earlier proposal. If that one can no
+            # longer be approved, say so and offer no button.
+            if action.status == "executed":
+                outcome, reason = "refuse", f"{snapshot.order.id} has already been refunded."
+            else:
+                outcome, reason = "escalate", (
+                    f"The refund for {snapshot.order.id} is already with a colleague "
+                    "or being processed, so there is nothing for you to approve."
+                )
+            return {
+                "eligibility": {**state["eligibility"], "outcome": outcome, "reason": reason},
+                "reply": reason,
+                "trace": [_step("propose_action", action_id=action.id,
+                                blocked_by_status=action.status)],
+            }
         lines = [
             f"{snapshot.order.id} ({snapshot.order.item}) can be refunded.",
             f"Item: INR {verdict.item_amount}",
@@ -263,7 +309,9 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
     def escalate_node(state: State) -> dict[str, Any]:
         verdict = state.get("eligibility") or {}
         reason = verdict.get("reason") or "the request needs a person"
-        escalate(deps.backend, state.get("order_id"), reason)
+        # Attach the order only if this message was actually judged against it.
+        order_id = state.get("order_id") if state.get("eligibility") else None
+        escalate(deps.backend, order_id, reason)
         return {
             "reply": (
                 "I am not able to settle this one myself, so I have passed it to a "
@@ -273,8 +321,7 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
         }
 
     def unanswerable_node(state: State) -> dict[str, Any]:
-        escalate(deps.backend, state.get("order_id"),
-                 "no policy section answered the question")
+        escalate(deps.backend, None, "no policy section answered the question")
         return {
             "reply": (
                 "I do not know the answer to that from our policy documents, so I "
@@ -295,12 +342,21 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
         }
 
     # --- edges -------------------------------------------------------------
-    def route_intent(state: State) -> Literal["retrieve", "lookup", "ask_for_order", "escalate"]:
+    def route_intent(
+        state: State,
+    ) -> Literal["retrieve", "lookup", "ask_for_order", "clarify", "escalate"]:
         intent = state.get("intent")
         if intent == "policy_question":
             return "retrieve"
         if intent == "refund_request":
             return "lookup" if state.get("order_id") else "ask_for_order"
+        # "I have a problem with ORD-9001" reads as unclear on its own, but the
+        # customer has named an order in *this* message. Asking them costs
+        # nothing; escalating spends a colleague's time on an opening line.
+        # An ID carried from an earlier turn does not count: an off-topic
+        # message is off-topic, and should not drag the last order into it.
+        if state.get("order_id_in_message"):
+            return "clarify"
         return "escalate"
 
     def route_answer(state: State) -> Literal["compose", "unanswerable"]:
@@ -323,6 +379,7 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
     graph.add_node("answer", answer_node)
     graph.add_node("unanswerable", unanswerable_node)
     graph.add_node("ask_for_order", ask_for_order_node)
+    graph.add_node("clarify", clarify_node)
     graph.add_node("lookup", lookup_node)
     graph.add_node("check_eligibility", eligibility_node)
     graph.add_node("propose", propose_node)
@@ -336,7 +393,8 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
     graph.add_conditional_edges("answer", route_answer)
     graph.add_conditional_edges("lookup", route_lookup)
     graph.add_conditional_edges("check_eligibility", route_eligibility)
-    for node in ("ask_for_order", "propose", "refuse", "escalate", "unanswerable"):
+    for node in ("ask_for_order", "clarify", "propose", "refuse", "escalate",
+                 "unanswerable"):
         graph.add_edge(node, "compose")
     graph.add_edge("compose", END)
 
@@ -345,10 +403,14 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
 
 def run_turn(app, thread_id: str, message: str) -> State:
     """One customer message through the graph, keeping the thread's memory."""
-    return app.invoke(
+    settings = {
+        "configurable": {"thread_id": thread_id},
+        "recursion_limit": RECURSION_LIMIT,
+    }
+    earlier_steps = len(app.get_state(settings).values.get("trace", []))
+    state = app.invoke(
         {"thread_id": thread_id, "messages": [{"role": "user", "content": message}]},
-        config={
-            "configurable": {"thread_id": thread_id},
-            "recursion_limit": RECURSION_LIMIT,
-        },
+        config=settings,
     )
+    # The trace accumulates in memory; the caller wants only this message's steps.
+    return {**state, "trace": state["trace"][earlier_steps:]}
