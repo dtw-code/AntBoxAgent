@@ -21,7 +21,8 @@ from typing import Annotated, Any, Literal, Sequence, TypedDict
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
-from app import config
+from app import config, sources
+from app.sources import cite
 from app.backend import Backend
 from app.embeddings import Embedder
 from app.llm import LLM, Usage, active_usage, answer_from_chunks, understand, verify_citations
@@ -86,6 +87,12 @@ def _fresh_turn() -> dict[str, Any]:
         "notes_warning": "",
         "service_error": "",
     }
+
+
+def fee_source(rules: Sequence[str]) -> str:
+    """The fee line cites whichever rule set the rate: the addendum or the base."""
+    addendum = any(sources.ADDENDUM in rule for rule in rules)
+    return sources.ADDENDUM if addendum else sources.FEE
 
 
 def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
@@ -183,9 +190,8 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
                 "reply": "",
                 "trace": [_step("answer", answered=True, citations_ok=False, bad=bad)],
             }
-        cited = "\n\nSources: " + "; ".join(draft.citations)
         return {
-            "reply": draft.answer.strip() + cited,
+            "reply": draft.render(),
             "trace": [_step("answer", answered=True, citations_ok=True,
                             citations=draft.citations)],
         }
@@ -270,7 +276,9 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
             # The same order returns its earlier proposal. If that one can no
             # longer be approved, say so and offer no button.
             if action.status == "executed":
-                outcome, reason = "refuse", f"{snapshot.order.id} has already been refunded."
+                outcome, reason = "refuse", cite(
+                    f"{snapshot.order.id} has already been refunded.", sources.DUPLICATE
+                )
             else:
                 outcome, reason = "escalate", (
                     f"The refund for {snapshot.order.id} is already with a colleague "
@@ -289,14 +297,19 @@ def build_graph(deps: Deps, checkpointer: MemorySaver | None = None):
         if verdict.restocking_fee:
             lines.append(
                 f"Restocking fee: -INR {verdict.restocking_fee} "
-                f"({verdict.restocking_rate * 100:.0f}%)"
+                f"({verdict.restocking_rate * 100:.0f}%) "
+                f"[{fee_source(verdict.rules_applied)}]"
             )
         if verdict.shipping_refund:
-            lines.append(f"Shipping: INR {verdict.shipping_refund}")
+            lines.append(cite(
+                f"Shipping: INR {verdict.shipping_refund}",
+                sources.CANCELLATION if verdict.cancel_shipment else sources.DEFECT,
+            ))
         if verdict.cancel_shipment:
             lines.append("The shipment will be cancelled.")
         lines.append(f"Total: INR {verdict.amount}")
-        lines.append("Why: " + "; ".join(verdict.rules_applied))
+        lines.append("Why:")
+        lines.extend(f"- {rule}" for rule in verdict.rules_applied)
         lines.append("Nothing has been refunded yet. Approve it to go ahead.")
         return {
             "pending_action_id": action.id,

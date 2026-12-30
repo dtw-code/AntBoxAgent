@@ -55,10 +55,10 @@ def test_a_spaced_order_id_is_still_found() -> None:
 
 def test_citations_must_match_retrieved_sections() -> None:
     chunks = [chunk("Refund Policy", "1. Standard return window", "30 days.")]
-    good = AnswerDraft(answered=True, answer="30 days.",
-                       citations=["Refund Policy § 1. Standard return window"])
-    bad = AnswerDraft(answered=True, answer="40 days.",
-                      citations=["Refund Policy § 7. Invented"])
+    good = AnswerDraft(answered=True,
+                       claims=[{"text": "30 days.", "citation": "Refund Policy § 1. Standard return window"}])
+    bad = AnswerDraft(answered=True,
+                       claims=[{"text": "40 days.", "citation": "Refund Policy § 7. Invented"}])
     assert verify_citations(good, chunks) == (True, [])
     ok, missing = verify_citations(bad, chunks)
     assert not ok and missing == ["Refund Policy § 7. Invented"]
@@ -66,14 +66,14 @@ def test_citations_must_match_retrieved_sections() -> None:
 
 def test_an_answer_with_no_citations_fails_the_check() -> None:
     chunks = [chunk("Refund Policy", "1. Standard return window", "30 days.")]
-    draft = AnswerDraft(answered=True, answer="30 days.", citations=[])
+    draft = AnswerDraft(answered=True, claims=[])
     assert verify_citations(draft, chunks) == (False, [])
 
 
 def test_only_the_retrieved_sections_are_sent_to_the_model() -> None:
     chunks = [chunk("Refund Policy", "1. Standard return window", "Thirty days.")]
-    llm = ScriptedLLM([json.dumps({"answered": True, "answer": "Thirty days.",
-                                   "citations": ["Refund Policy § 1. Standard return window"]})])
+    llm = ScriptedLLM([json.dumps({"answered": True, "claims": [
+        {"text": "Thirty days.", "citation": "Refund Policy § 1. Standard return window"}]})])
     answer_from_chunks(llm, "how long?", chunks, Usage())
     _, user = llm.prompts[0]
     assert "Thirty days." in user

@@ -8,7 +8,8 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
-from app import config
+from app import config, sources
+from app.sources import cite
 from app.models import Eligibility, OrderSnapshot
 
 TWO_PLACES = Decimal("0.01")
@@ -19,39 +20,59 @@ def money(value: Decimal) -> Decimal:
     return Decimal(value).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
 
 
+def _source_of(rule: str) -> str:
+    """The "Document § Section" label at the end of a cited rule."""
+    return rule.rsplit("[", 1)[1].rstrip("]")
+
+
 def refund_window_days(snapshot: OrderSnapshot) -> tuple[int, str]:
     """The window in days from delivery, and the rule that set it."""
     if snapshot.order.defect_verified:
         # Rule 7 overrides rule 2 and the tier windows.
-        return config.DEFECT_WINDOW_DAYS, "rule-7 verified defect: 90-day window"
+        return config.DEFECT_WINDOW_DAYS, cite("rule-7 verified defect: 90-day window", sources.DEFECT)
     if snapshot.order.category == "electronics":
         # Rule 2 beats the tier window (rule 1).
-        return config.ELECTRONICS_WINDOW_DAYS, "rule-2 electronics: 15-day window"
+        return config.ELECTRONICS_WINDOW_DAYS, cite(
+            "rule-2 electronics: 15-day window", sources.ELECTRONICS_WINDOW
+        )
     tier = snapshot.account.tier
     return (
         config.TIER_WINDOW_DAYS[tier],
-        f"rule-1 {tier} tier: {config.TIER_WINDOW_DAYS[tier]}-day window",
+        cite(
+            f"rule-1 {tier} tier: {config.TIER_WINDOW_DAYS[tier]}-day window",
+            sources.STANDARD_WINDOW if tier == "standard" else sources.TIER_WINDOW,
+        ),
     )
 
 
 def restocking_rate(snapshot: OrderSnapshot, days_since_delivery: int) -> tuple[Decimal, str]:
     """The fee rate and the rule that set it. Exemptions are checked first."""
     if snapshot.order.defect_verified:
-        return Decimal("0"), "rule-3 exemption: verified defect, no restocking fee"
+        return Decimal("0"), cite(
+            "rule-3 exemption: verified defect, no restocking fee", sources.FEE_EXEMPTION
+        )
     if snapshot.account.region in config.FEE_EXEMPT_REGIONS:
-        return Decimal("0"), f"rule-5 {snapshot.account.region} region: no restocking fee"
+        return Decimal("0"), cite(
+            f"rule-5 {snapshot.account.region} region: no restocking fee", sources.EU_WAIVER
+        )
     if snapshot.account.tier in config.FEE_EXEMPT_TIERS:
-        return Decimal("0"), f"rule-3 exemption: {snapshot.account.tier} account, no restocking fee"
+        return Decimal("0"), cite(
+            f"rule-3 exemption: {snapshot.account.tier} account, no restocking fee",
+            sources.FEE_EXEMPTION,
+        )
     if days_since_delivery <= config.FEE_FREE_DAYS:
-        return Decimal("0"), f"rule-3 within {config.FEE_FREE_DAYS} days of delivery: no restocking fee"
+        return Decimal("0"), cite(
+            f"rule-3 within {config.FEE_FREE_DAYS} days of delivery: no restocking fee",
+            sources.FEE,
+        )
 
     delivered_at = snapshot.shipment.delivered_at
     if delivered_at is not None and delivered_at >= config.ADDENDUM_EFFECTIVE_DATE:
         return (
             config.RESTOCKING_RATE_ADDENDUM,
-            "rule-4 addendum 2026-12-01: 10% restocking fee",
+            cite("rule-4 addendum 2026-12-01: 10% restocking fee", sources.ADDENDUM),
         )
-    return config.RESTOCKING_RATE_BASE, "rule-3 base: 15% restocking fee"
+    return config.RESTOCKING_RATE_BASE, cite("rule-3 base: 15% restocking fee", sources.FEE)
 
 
 def _escalation_reason(snapshot: OrderSnapshot) -> str | None:
@@ -59,12 +80,13 @@ def _escalation_reason(snapshot: OrderSnapshot) -> str | None:
     if snapshot.order.amount > config.ESCALATION_AMOUNT_LIMIT:
         return (
             f"rule-9 amount INR {money(snapshot.order.amount)} is above the "
-            f"INR {config.ESCALATION_AMOUNT_LIMIT} auto-refund limit"
+            f"INR {config.ESCALATION_AMOUNT_LIMIT} auto-refund limit "
+            f"[{sources.HIGH_VALUE}]"
         )
     if snapshot.recent_refund_count >= config.ESCALATION_REFUND_COUNT:
         return (
             f"rule-9 account has {snapshot.recent_refund_count} refunds in the last "
-            f"{config.ESCALATION_REFUND_WINDOW_DAYS} days"
+            f"{config.ESCALATION_REFUND_WINDOW_DAYS} days [{sources.REFUND_HISTORY}]"
         )
     return None
 
@@ -79,8 +101,8 @@ def evaluate(snapshot: OrderSnapshot, as_of: date | None = None) -> Eligibility:
     if snapshot.already_refunded:
         return Eligibility(
             outcome="refuse",
-            reason=f"rule-10 {order.id} has already been refunded",
-            rules_applied=("rule-10 already refunded",),
+            reason=cite(f"rule-10 {order.id} has already been refunded", sources.DUPLICATE),
+            rules_applied=(cite("rule-10 already refunded", sources.DUPLICATE),),
         )
 
     if shipment.status == "cancelled":
@@ -97,10 +119,16 @@ def evaluate(snapshot: OrderSnapshot, as_of: date | None = None) -> Eligibility:
             return Eligibility(outcome="escalate", reason=escalate, rules_applied=(escalate,))
         item = money(order.amount)
         shipping = money(order.shipping_fee)
-        applied.append("rule-8 not delivered: cancel shipment, refund item and shipping, no fee")
+        applied.append(cite(
+            "rule-8 not delivered: cancel shipment, refund item and shipping, no fee",
+            sources.CANCELLATION,
+        ))
         return Eligibility(
             outcome="refund",
-            reason="rule-8 the order has not been delivered, so it can be cancelled in full",
+            reason=cite(
+                "rule-8 the order has not been delivered, so it can be cancelled in full",
+                sources.CANCELLATION,
+            ),
             amount=money(item + shipping),
             item_amount=item,
             item_refund=item,
@@ -123,12 +151,17 @@ def evaluate(snapshot: OrderSnapshot, as_of: date | None = None) -> Eligibility:
     if order.final_sale and not order.defect_verified:
         return Eligibility(
             outcome="refuse",
-            reason=f"rule-6 {order.id} was a final sale and the defect is not verified",
+            reason=cite(
+                f"rule-6 {order.id} was a final sale and the defect is not verified",
+                sources.FINAL_SALE,
+            ),
             days_since_delivery=days,
-            rules_applied=("rule-6 final sale: no refund",),
+            rules_applied=(cite("rule-6 final sale: no refund", sources.FINAL_SALE),),
         )
     if order.final_sale and order.defect_verified:
-        applied.append("rule-6 exception: final sale overridden by a verified defect")
+        applied.append(cite(
+            "rule-6 exception: final sale overridden by a verified defect", sources.FINAL_SALE
+        ))
 
     window, window_rule = refund_window_days(snapshot)
     applied.append(window_rule)
@@ -136,7 +169,8 @@ def evaluate(snapshot: OrderSnapshot, as_of: date | None = None) -> Eligibility:
         return Eligibility(
             outcome="refuse",
             reason=(
-                f"{order.id} was delivered {days} days ago, past the {window}-day window"
+                f"{order.id} was delivered {days} days ago, past the {window}-day window "
+                f"[{_source_of(window_rule)}]"
             ),
             window_days=window,
             days_since_delivery=days,
@@ -162,11 +196,14 @@ def evaluate(snapshot: OrderSnapshot, as_of: date | None = None) -> Eligibility:
     shipping = Decimal("0.00")
     if order.defect_verified:
         shipping = money(order.shipping_fee)
-        applied.append("rule-7 verified defect: shipping fee refunded")
+        applied.append(cite("rule-7 verified defect: shipping fee refunded", sources.DEFECT))
 
     return Eligibility(
         outcome="refund",
-        reason=f"{order.id} is within the {window}-day window and can be refunded",
+        reason=cite(
+            f"{order.id} is within the {window}-day window and can be refunded",
+            _source_of(window_rule),
+        ),
         amount=money(item + shipping),
         item_amount=money(order.amount),
         item_refund=item,

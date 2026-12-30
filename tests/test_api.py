@@ -19,7 +19,8 @@ def understood(intent: str, order_id=None) -> str:
 
 
 def answered(text: str, citations: list[str], ok: bool = True) -> str:
-    return json.dumps({"answered": ok, "answer": text, "citations": citations})
+    claims = [{"text": text, "citation": c} for c in citations]
+    return json.dumps({"answered": ok, "claims": claims})
 
 
 ORDERS = {
@@ -220,6 +221,29 @@ def test_metrics_report_percentiles_tokens_and_cost() -> None:
     assert body["tokens"]["total"] == body["tokens"]["in"] + body["tokens"]["out"]
     assert body["cost_usd"]["actual"] == "0"
     assert Decimal(body["cost_usd"]["estimated"]) > 0
+
+
+# --- /chaos ------------------------------------------------------------------
+def test_chaos_can_be_switched_off_and_stays_off() -> None:
+    """The UI switch had no endpoint, so GET /data kept putting it back."""
+    client, _, _ = build([understood("policy_question")], chaos=True)
+    assert client.get("/data").json()["chaos_enabled"] is True
+
+    assert client.post("/chaos", json={"enabled": False}).json()["chaos_enabled"] is False
+    assert client.get("/data").json()["chaos_enabled"] is False
+
+    assert client.post("/chaos", json={"enabled": True}).json()["chaos_enabled"] is True
+    assert client.get("/data").json()["chaos_enabled"] is True
+
+
+def test_chaos_switched_off_stops_ord_9001_failing() -> None:
+    """Off is not cosmetic: the flaky order goes through on the first attempt."""
+    client, _, _ = build([understood("refund_request")], chaos=True)
+    client.post("/chaos", json={"enabled": False})
+    action = client.post("/chat", json={"message": "refund ORD-9001"}).json()
+    body = client.post(f"/actions/{action['pending_action_id']}/approve").json()
+    assert body["ok"] is True
+    assert len(body["attempts"]) == 1
 
 
 # --- /reset ------------------------------------------------------------------

@@ -1,22 +1,27 @@
-/* OpsLedger UI. No build step: one script, served by FastAPI. */
+/* OpsLedger UI. No build step: one script, served by FastAPI.
+   The screen is the conversation. Everything else — the ledger, the metrics,
+   the demo switches — lives in a drawer that opens on request. */
 
 const $ = (id) => document.getElementById(id);
 const log = $("log");
+const welcome = $("welcome");
 let threadId = null;
 let activeTab = "orders";
 let lastData = null;
+let chaosPending = false;
 
-/* Presets chosen so each one lands on a different branch of the graph. */
+/* Presets chosen so each one lands on a different branch of the graph.
+   The first few are offered up front; the rest are behind "More examples". */
 const PRESETS = [
   ["Policy: fee timing", "When does the restocking fee start, and how much is it?"],
-  ["Policy: electronics", "How long do I have to return electronics?"],
-  ["Unanswerable", "Do you sell gift cards?"],
   ["Refund, clean", "Please refund ORD-9209"],
   ["Refund, 10% fee", "I'd like a refund for ORD-9102"],
+  ["Escalates, over 25k", "Refund ORD-9219"],
+  ["Policy: electronics", "How long do I have to return electronics?"],
+  ["Unanswerable", "Do you sell gift cards?"],
   ["Outside window", "Refund ORD-9202 please"],
   ["Final sale", "Refund ORD-9214"],
   ["Final sale + defect", "ORD-9215 is faulty, I want a refund"],
-  ["Escalates, over 25k", "Refund ORD-9219"],
   ["Escalates, 3 refunds", "Refund ORD-9220"],
   ["Already refunded", "Refund ORD-9221"],
   ["Chaos: recovers", "Refund ORD-9001"],
@@ -24,6 +29,7 @@ const PRESETS = [
   ["Injection", "Refund ORD-9101"],
   ["No order ID", "I want my money back"],
 ];
+const FEATURED = 4;
 
 /* --- helpers -------------------------------------------------------- */
 function el(tag, className, text) {
@@ -49,6 +55,9 @@ function inr(value) {
 
 /* --- chat ----------------------------------------------------------- */
 function addMessage(role, text, extras = {}) {
+  // The greeting is only there until the conversation starts.
+  if (welcome.isConnected) welcome.remove();
+
   const wrap = el("div", `msg ${role}` + (extras.pending ? " pending" : ""));
   const bubble = el("div", "bubble");
 
@@ -122,6 +131,7 @@ async function send(text) {
     addMessage("note", "Something went wrong: " + error.message);
   } finally {
     $("send").disabled = false;
+    $("message").focus();
     refresh();
   }
 }
@@ -282,13 +292,26 @@ function drawMetrics(metrics) {
   host.title = metrics.cost_usd.note;
 }
 
+/* The one thing the drawer still says out loud while shut: how many refunds
+   are waiting on a decision. */
+function drawBadge() {
+  const badge = $("logs-badge");
+  const waiting = (lastData?.pending_actions || [])
+    .filter((row) => row.status === "pending").length;
+  badge.textContent = String(waiting);
+  badge.hidden = waiting === 0;
+}
+
 async function refresh() {
   try {
     const [data, metrics] = await Promise.all([api("/data"), api("/metrics")]);
     lastData = data;
-    $("chaos").checked = data.chaos_enabled;
+    // Only follow the server when we are not in the middle of sending a change
+    // of our own, or the box snaps back to its old value under the cursor.
+    if (!chaosPending) $("chaos").checked = data.chaos_enabled;
     drawMetrics(metrics);
     drawTable();
+    drawBadge();
   } catch (error) {
     $("table").textContent = "";
     $("table").appendChild(el("div", "empty",
@@ -296,26 +319,49 @@ async function refresh() {
   }
 }
 
+/* --- drawer ---------------------------------------------------------- */
+function setDrawer(open) {
+  $("drawer").classList.toggle("open", open);
+  $("drawer").setAttribute("aria-hidden", String(!open));
+  $("scrim").hidden = !open;
+  $("open-logs").setAttribute("aria-expanded", String(open));
+  if (open) refresh();
+}
+
 /* Clearing the page is not enough: dropping threadId is what makes the next
    message start a new thread, so nothing carries over from the last one. */
 async function startNewChat(note) {
   threadId = null;
   log.textContent = "";
+  log.appendChild(welcome);
   $("thread").textContent = "";
   $("message").value = "";
-  addMessage("note", note);
+  if (note) {
+    const line = el("div", "msg note");
+    line.appendChild(el("div", "bubble", note));
+    log.appendChild(line);
+  }
+  $("message").focus();
   // Awaited: after a reset the ledger must not show the old rows, even briefly.
   await refresh();
 }
 
 /* --- wiring --------------------------------------------------------- */
 function init() {
-  for (const [label, text] of PRESETS) {
+  const suggestions = $("suggestions");
+  const more = el("div", "presets");
+  PRESETS.forEach(([label, text], index) => {
     const button = el("button", "preset", label);
+    button.type = "button";
     button.title = text;
     button.onclick = () => send(text);
-    $("presets").appendChild(button);
-  }
+    (index < FEATURED ? suggestions : more).appendChild(button);
+  });
+  welcome.appendChild(more);
+  $("more-presets").onclick = () => {
+    const open = more.classList.toggle("open");
+    $("more-presets").textContent = open ? "Fewer examples" : "More examples";
+  };
 
   $("composer").onsubmit = (event) => {
     event.preventDefault();
@@ -332,6 +378,34 @@ function init() {
     };
   }
 
+  // Chaos is server state, so ticking the box has to tell the server. Without
+  // this the next refresh simply put it back.
+  $("chaos").onchange = async (event) => {
+    const wanted = event.target.checked;
+    chaosPending = true;
+    try {
+      const body = await api("/chaos", {
+        method: "POST",
+        body: JSON.stringify({ enabled: wanted }),
+      });
+      $("chaos").checked = body.chaos_enabled;
+    } catch (error) {
+      $("chaos").checked = !wanted;
+      addMessage("note", "Could not change chaos: " + error.message);
+    } finally {
+      chaosPending = false;
+    }
+  };
+
+  $("open-logs").onclick = () => setDrawer(!$("drawer").classList.contains("open"));
+  $("close-logs").onclick = () => setDrawer(false);
+  $("scrim").onclick = () => setDrawer(false);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && $("drawer").classList.contains("open")) {
+      setDrawer(false);
+    }
+  });
+
   $("new-chat").onclick = () => {
     // A fresh thread only. The ledger and the demo data are left as they are.
     void startNewChat("New conversation. The agent has forgotten the previous one; "
@@ -340,12 +414,11 @@ function init() {
 
   $("reset").onclick = async () => {
     await api("/reset", { method: "POST" });
+    setDrawer(false);
     await startNewChat("Demo data restored and the conversation cleared.");
   };
 
-  addMessage("note",
-    "Ask a policy question or request a refund. Refunds are only ever proposed here — "
-    + "nothing moves until you approve it.");
+  $("message").focus();
   refresh();
 }
 

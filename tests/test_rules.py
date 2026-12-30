@@ -162,7 +162,7 @@ def test_rule10_a_second_refund_is_refused() -> None:
 
 def test_rule10_is_checked_before_everything_else() -> None:
     out = decide(already_refunded=True, days=400, final_sale=True)
-    assert out.rules_applied == ("rule-10 already refunded",)
+    assert out.rules_applied == ("rule-10 already refunded [Fraud Escalation § 3. Duplicate refunds]",)
 
 
 # --- Arithmetic --------------------------------------------------------------

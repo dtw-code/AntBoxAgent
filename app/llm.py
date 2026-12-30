@@ -108,10 +108,24 @@ class Understanding(BaseModel):
     order_id: str | None = None
 
 
+class Claim(BaseModel):
+    """One statement and the single section that supports it."""
+
+    text: str = Field(min_length=1)
+    citation: str
+
+
 class AnswerDraft(BaseModel):
     answered: bool
-    answer: str
-    citations: list[str] = []
+    claims: list[Claim] = []
+
+    @property
+    def citations(self) -> list[str]:
+        return list(dict.fromkeys(c.citation.strip("[] ") for c in self.claims))
+
+    def render(self) -> str:
+        """Code puts each citation beside its claim, so none can be left out."""
+        return "\n".join(f"{c.text.strip()} [{c.citation.strip('[] ')}]" for c in self.claims)
 
 
 class ModelOutputError(Exception):
@@ -186,14 +200,14 @@ def understand(llm: LLM, message: str, usage: Usage) -> Understanding:
 ANSWER_SYSTEM = """You answer a policy question using only the sections provided.
 
 Reply with JSON only, no prose:
-{"answered": true|false, "answer": "...", "citations": ["<Document> § <Section>", ...]}
+{"answered": true|false, "claims": [{"text": "...", "citation": "<Document> § <Section>"}]}
 
 Rules:
 - Use only the sections given. Never use outside knowledge of refund policy.
-- Cite every section you relied on, copying its label exactly as shown.
-- If the sections do not answer the question, set "answered" to false, say so
-  plainly in "answer", and leave "citations" empty. Saying you do not know is a
-  correct answer; guessing is not.
+- Each claim is one short sentence with the one section that supports it, the
+  label copied exactly as shown. Put no citation inside "text".
+- If the sections do not answer the question, set "answered" to false and leave
+  "claims" empty. Saying you do not know is a correct answer; guessing is not.
 - Quote no amounts that are not in the sections. You never calculate anything."""
 
 

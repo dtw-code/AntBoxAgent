@@ -34,6 +34,10 @@ class ApproveRequest(BaseModel):
     chaos: bool | None = None
 
 
+class ChaosRequest(BaseModel):
+    enabled: bool
+
+
 def _percentile(values: list[int], fraction: float) -> int | None:
     if not values:
         return None
@@ -174,6 +178,14 @@ def create_app(container: Container | None = None) -> FastAPI:
                         "The estimate prices the same tokens at a paid model's list rate.",
             },
         }
+
+    # The switch had no endpoint of its own: it could only ride along with an
+    # approval, so unticking it was undone by the next GET /data.
+    @app.post("/chaos")
+    def set_chaos(request: ChaosRequest) -> dict[str, Any]:
+        box = get_container()
+        box.set_chaos(request.enabled)
+        return {"chaos_enabled": box.chaos_enabled}
 
     @app.post("/reset")
     def reset() -> dict[str, Any]:

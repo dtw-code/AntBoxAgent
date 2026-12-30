@@ -116,16 +116,16 @@ class StubLLM:
         if not hits:
             body = json.dumps({
                 "answered": False,
-                "answer": "The policy documents provided do not cover that.",
-                "citations": [],
+                "claims": [],
             })
         else:
             chosen = hits[:2]
-            sentence = " ".join(text.split("\n")[0] for _, _, text in chosen)
             body = json.dumps({
                 "answered": True,
-                "answer": sentence,
-                "citations": [label for _, label, _ in chosen],
+                "claims": [
+                    {"text": text.split("\n")[0], "citation": label}
+                    for _, label, text in chosen
+                ],
             })
         return LLMResult(body, tokens_in=len(user) // 4, tokens_out=len(body) // 4)
 
@@ -168,8 +168,7 @@ class Run:
 
     def citations(self) -> list[str]:
         """The sections the reply actually cited, not the ones retrieved."""
-        match = re.search(r"Sources: (.+)$", self.reply, re.S)
-        return [part.strip() for part in match.group(1).split(";")] if match else []
+        return re.findall(r"\[([^\[\]]+ § [^\[\]]+)\]", self.reply)
 
 
 @dataclass

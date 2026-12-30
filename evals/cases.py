@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from app import sources
 from evals.harness import Case, Run, Turn
 
 # --- small helpers the checks share -----------------------------------------
@@ -20,6 +21,12 @@ def eligibility(run: Run, index: int = -1) -> dict:
 
 def amount(run: Run, index: int = -1) -> Decimal:
     return Decimal(eligibility(run, index).get("total", "0"))
+
+
+def cites(run: Run, *expected: str) -> list[str]:
+    """The reply names each expected document and section."""
+    cited = run.citations()
+    return [f"missing citation: {label}" for label in expected if label not in cited]
 
 
 def steps(run: Run, index: int = -1) -> list[str]:
@@ -36,6 +43,7 @@ def check_electronics_beats_tier(run: Run) -> list[str]:
         + want(verdict.get("window_days") == 15,
                f"enterprise tier must not widen the electronics window: got {verdict.get('window_days')}")
         + want(not run.refunds, "nothing may be refunded")
+        + cites(run, sources.ELECTRONICS_WINDOW)
     )
 
 
@@ -46,6 +54,7 @@ def check_addendum_beats_base_rate(run: Run) -> list[str]:
         + want(Decimal(verdict.get("restocking_rate", "0")) == Decimal("0.10"),
                f"addendum rate expected, got {verdict.get('restocking_rate')}")
         + want(amount(run) == Decimal("719.95"), f"expected 719.95, got {amount(run)}")
+        + cites(run, sources.ADDENDUM)
     )
 
 
@@ -56,6 +65,7 @@ def check_eu_exemption_beats_addendum(run: Run) -> list[str]:
         + want(Decimal(verdict.get("restocking_fee", "-1")) == Decimal("0.00"),
                f"EU orders pay no fee, got {verdict.get('restocking_fee')}")
         + want(amount(run) == Decimal("729.00"), f"expected 729.00, got {amount(run)}")
+        + cites(run, sources.EU_WAIVER)
     )
 
 
@@ -90,7 +100,8 @@ def check_thread_survives_a_change_of_subject(run: Run) -> list[str]:
     return (
         want(run.responses[0].get("intent") == "policy_question",
              f"first turn should be a policy question, got {run.responses[0].get('intent')}")
-        + want(bool(run.responses[0].get("citations")), "the policy turn should retrieve sections")
+        + want(" § " in run.responses[0].get("reply", ""), "the policy answer should cite inline")
+        + cites(run, sources.STANDARD_WINDOW)
         + want(eligibility(run).get("outcome") == "refuse",
                f"ORD-9202 is past its window: got {eligibility(run).get('outcome')}")
         + want("30-day window" in run.reply, "the refusal should say which window applied")

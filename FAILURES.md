@@ -233,3 +233,36 @@ tests for that, including one asserting `/chat` returns 200 rather than 500.
 **Lesson:** the suite covered the model being wrong and never covered the
 model being absent. Outages are not an edge case for a free tier; they are
 Thursday.
+
+## 8. The chaos switch could be ticked but never unticked
+
+**Found:** Wed 30 Dec, while rebuilding the UI chat-first. Unticking Chaos put
+the tick straight back, and the switch could not be turned off at all.
+
+**What was wrong:** chaos is server state — `Container.set_chaos` — but it had
+no endpoint of its own. The only way to change it was the optional `chaos`
+field on `POST /actions/{id}/approve`, so the switch only did anything at the
+moment a refund was approved. Meanwhile the UI calls `GET /data` after every
+turn and did `$("chaos").checked = data.chaos_enabled`, so a click was
+overwritten by the next refresh, usually within a second.
+
+**Why it looked like something worse:** the free-tier allowance had also run
+out that day (defect 7), so every reply was "I am having trouble reaching the
+system that reads your message". The two have nothing to do with each other —
+chaos only gates `execute_refund` for ORD-9001 and ORD-9002, and never touches
+the model path — but a switch that will not move next to an error that will
+not clear reads as one fault.
+
+**Fix:** `POST /chaos {"enabled": bool}`; the checkbox sends on change and
+takes the server's answer back. `refresh()` skips the assignment while a
+change of its own is in flight, so the box cannot snap back under the cursor.
+`app/api.py`, `static/app.js`.
+
+**Why no test caught it:** the API tests set chaos through the `build()`
+helper, which writes the flag directly onto the fake refund service. No test
+ever changed it the way the UI did. Two tests now do, one of them checking
+that switching it off actually stops ORD-9001 failing rather than only
+changing what `/data` reports.
+
+**Lesson:** a control whose only transport is a side field on an unrelated
+request is not wired up. Server state needs a way to be set that names it.

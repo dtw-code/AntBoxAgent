@@ -16,7 +16,8 @@ def understood(intent: str, order_id: str | None = None) -> str:
 
 
 def answered(text: str, citations: list[str], ok: bool = True) -> str:
-    return json.dumps({"answered": ok, "answer": text, "citations": citations})
+    claims = [{"text": text, "citation": c} for c in citations]
+    return json.dumps({"answered": ok, "claims": claims})
 
 
 def make(orders=None, chunks=(), replies=()):
@@ -112,7 +113,7 @@ def test_a_policy_answer_carries_its_citations() -> None:
                  answered("No fee through day 14.", ["Restocking Fee § 1. When the fee begins"])],
     )
     state = run_turn(app, "p1", "when does the restocking fee start?")
-    assert "Sources: Restocking Fee § 1. When the fee begins" in state["reply"]
+    assert "No fee through day 14. [Restocking Fee § 1. When the fee begins]" in state["reply"]
 
 
 def test_an_invented_citation_is_rejected_as_unanswerable() -> None:
