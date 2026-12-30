@@ -5,7 +5,9 @@ The split that matters: `/chat` runs the graph and can only ever propose, while
 """
 from __future__ import annotations
 
+import logging
 import statistics
+import threading
 import time
 import uuid
 from decimal import Decimal
@@ -20,7 +22,7 @@ from pydantic import BaseModel, Field
 from app.container import Container, build_from_env
 from app.graph import run_turn
 from app.llm import CURRENT_USAGE, Usage
-from app.refunds import execute_refund
+from app.refunds import execute_refund, recover_stuck_actions
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -50,9 +52,17 @@ def create_app(container: Container | None = None) -> FastAPI:
     app = FastAPI(title="OpsLedger", version="1.0")
     app.state.container = container  # None means build lazily from the environment
 
+    building = threading.Lock()
+
     def get_container() -> Container:
-        if app.state.container is None:
-            app.state.container = build_from_env()
+        with building:  # one build, and recovery finishes before any request runs
+            if app.state.container is None:
+                box = build_from_env()
+                try:
+                    recover_stuck_actions(box.backend)
+                except Exception:  # must not stop the app from serving
+                    logging.getLogger(__name__).exception("recovery failed")
+                app.state.container = box
         return app.state.container
 
     # --- the agent -----------------------------------------------------

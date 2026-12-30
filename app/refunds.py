@@ -5,6 +5,7 @@ so no model output can ever cause a refund to run.
 """
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -15,6 +16,16 @@ from app.backend import Backend, DuplicateRefund, RefundServiceError
 from app.models import PendingAction, RefundAttempt
 
 BACKOFF_SECONDS = (0.2, 0.5, 1.0)
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class Progress:
+    """How far an execution got, so a failure can be cleaned up correctly."""
+
+    money: str = "not_sent"  # "not_sent" | "unknown" | "sent"
+    previous_status: str | None = None  # set once the shipment is cancelled
+    attempts: list[RefundAttempt] = field(default_factory=list)
 
 
 class RefundService(Protocol):
@@ -39,6 +50,22 @@ def execute_refund(
     *,
     sleep: Callable[[float], None] = time.sleep,
 ) -> ExecutionResult:
+    """Run the refund. Whatever goes wrong, someone is told."""
+    progress = Progress()
+    try:
+        return _attempt_refund(backend, service, action, progress, sleep)
+    except Exception:  # anything the retry loop does not expect
+        log.exception("refund for %s stopped midway", action.order_id)
+        return _fail_safely(backend, action, progress)
+
+
+def _attempt_refund(
+    backend: Backend,
+    service: RefundService,
+    action: PendingAction,
+    progress: Progress,
+    sleep: Callable[[float], None],
+) -> ExecutionResult:
     """Retry with backoff, at most 3 attempts, the same idempotency key each time.
 
     On final failure any shipment cancelled for this action is put back, an
@@ -47,15 +74,16 @@ def execute_refund(
     backend.set_action_status(action.id, "executing")
 
     cancel_requested = bool(action.breakdown.get("cancel_shipment"))
-    previous_status: str | None = None
     if cancel_requested:
-        previous_status = backend.cancel_shipment(action.order_id)
+        progress.previous_status = backend.cancel_shipment(action.order_id)
 
-    attempts: list[RefundAttempt] = []
+    previous_status, attempts = progress.previous_status, progress.attempts
     for attempt in range(1, config.MAX_REFUND_ATTEMPTS + 1):
         try:
+            progress.money = "unknown"
             service.refund(action.order_id, action.amount, action.idempotency_key)
         except DuplicateRefund as exc:
+            progress.money = "sent"
             # The money already went out. Treat it as done, never send twice.
             backend.set_action_status(action.id, "executed")
             attempts.append(RefundAttempt(attempt, True, "duplicate"))
@@ -66,11 +94,13 @@ def execute_refund(
                 attempts=attempts,
             )
         except RefundServiceError as exc:
+            progress.money = "not_sent"
             attempts.append(RefundAttempt(attempt, False, exc.kind, {"detail": str(exc)}))
             if attempt < config.MAX_REFUND_ATTEMPTS:
                 sleep(BACKOFF_SECONDS[min(attempt - 1, len(BACKOFF_SECONDS) - 1)])
             continue
 
+        progress.money = "sent"
         try:
             backend.record_refund(action.order_id, action.amount, action.idempotency_key)
         except DuplicateRefund:
@@ -110,6 +140,80 @@ def execute_refund(
         attempts=attempts,
         shipment_restored_to=restored,
     )
+
+
+def _try(step: Callable[[], None]) -> bool:
+    """One clean-up step. Its failure must not stop the remaining ones."""
+    try:
+        step()
+        return True
+    except Exception:
+        log.exception("clean-up step failed")
+        return False
+
+
+def _fail_safely(
+    backend: Backend, action: PendingAction, progress: Progress
+) -> ExecutionResult:
+    """Undo only what is certainly safe to undo, then escalate and say so."""
+    restored: str | None = None
+    # If money may have moved, restoring the shipment could give away both.
+    previous = progress.previous_status
+    if progress.money == "not_sent" and previous:
+        if _try(lambda: backend.restore_shipment(action.order_id, previous)):
+            restored = previous
+
+    payment = {
+        "not_sent": "No money was sent.",
+        "unknown": "It is not known whether the payment went through.",
+        "sent": "The payment went through but the records may be incomplete.",
+    }[progress.money]
+    shipment = ""
+    if action.breakdown.get("cancel_shipment"):
+        shipment = (
+            f" Shipment restored to {restored}." if restored
+            else " Check the shipment: it may be cancelled."
+        )
+
+    reason = f"Refund for {action.order_id} stopped on an unexpected error. {payment}{shipment}"
+    flagged = _try(lambda: backend.record_escalation(action.order_id, reason))
+    _try(lambda: backend.set_action_status(action.id, "escalated"))
+
+    follow_up = (
+        "A person has been asked to check it." if flagged
+        else "It could not be flagged automatically, so please contact support."
+    )
+    return ExecutionResult(
+        ok=False,
+        status="escalated",
+        message=f"Something went wrong with {action.order_id}. {payment} {follow_up}",
+        attempts=progress.attempts,
+        shipment_restored_to=restored,
+    )
+
+
+def recover_stuck_actions(backend: Backend) -> int:
+    """Settle actions a crash left in "executing". Returns how many.
+
+    Run at start-up. A recorded refund means it finished. Otherwise the payment
+    state is unknown, so nothing is undone and a person is asked to check.
+    """
+    stuck = [a for a in backend.list_pending_actions() if a["status"] == "executing"]
+    if not stuck:
+        return 0
+    refunded = {r["order_id"] for r in backend.list_refunds()}
+    for row in stuck:
+        action_id, order_id = str(row["id"]), row["order_id"]
+        if order_id in refunded:
+            backend.set_action_status(action_id, "executed")
+            continue
+        backend.record_escalation(
+            order_id,
+            f"Refund for {order_id} was interrupted by a restart. Check the payment "
+            "and the shipment before doing anything.",
+        )
+        backend.set_action_status(action_id, "escalated")
+    return len(stuck)
 
 
 class ChaosRefundService:
