@@ -1,6 +1,7 @@
 # OpsLedger: contract
 
-Shared by Claude and Codex. To change anything here, record it in `coordination/DECISIONS.md` first.
+The rule sheet below is the single source of truth: `app/rules.py` and the policy
+documents in `data/policies/` must both match it exactly.
 
 ## Tables
 - `accounts(id, name, email, tier[standard|plus|enterprise], region[IN|EU|US])`
