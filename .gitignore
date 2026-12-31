@@ -5,3 +5,4 @@ __pycache__/
 supabase/.temp/
 .venv/
 .pytest_cache/
+.claude/
