@@ -281,40 +281,13 @@ away whatever intent the model returned. The decision comes down to two
 facts, was I waiting and is there an ID here, neither of which needs
 judgement.
 
-### Problem 2: one fix broke another
+### Problem 2: Setting an addedum didnt enforce the rules
 
-The agent used to escalate "I have a problem with ORD-9001" to a human.
-That's about the most ordinary way a support conversation starts, so spending
-a colleague on it is a waste. I changed it to ask the customer what they
-wanted instead.
+While testing, i noticed that initially 15% restocking fee for set for orders after 14 days. I made an addendum to set the stocking fee to 10%. During testing I found that 15% was still being deducted as restocking fee. I checked the flow to understand why the second rule was not being checked.
 
-That worked, and it broke a unit test that had been passing. The agent
-remembers which order a conversation is about, so "refund it" still works two
-turns after you gave the ID. But the rule I wrote was "if I can't tell what
-they want, but I have an order number, ask them what they'd like to do", and
-"I have an order number" was true from memory. Once any order had come up it
-stayed true for the rest of the conversation.
+The problem later turned out to be more simple than what i had initially thought.The date when the rule was to be implemented was set as 1.12.36 instead of 1.12.26.
 
-So after a refund had been proposed for ORD-9209, an unrelated message (the
-test asks about the meaning of life) came back as "I can see ORD-9209. What
-would you like to do about it?", offering help with an order the customer
-hadn't brought up.
-
-The fix was to split one fact into two: the order the conversation is about,
-which is still remembered, and whether an order number appears in the text of
-the message in front of me, which is recomputed every turn. The
-ask-what-you-want rule checks the second one. If the order is only
-remembered, an unclear message is still unclear and goes to a human. The eval
-`an-off-topic-turn-does-not-drag-the-order-in` was added afterwards to hold
-that shape in place.
-
-### What the suite did not tell me
-
-The offline stub classifier is more generous than the live model, so failure
-6 in [`FAILURES.md`](FAILURES.md) only appeared when I used the real thing by
-hand, with every test and eval green at the time. A green suite tells me the
-boundaries sit where I put them. It does not tell me what happens to the
-first sentence a real customer types.
+Fixing the date, made the change valid for orders after 1.12.26
 
 ---
 
